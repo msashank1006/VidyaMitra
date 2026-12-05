@@ -61,10 +61,10 @@ def db_connection(db_path: Optional[str] = None) -> Iterator[sqlite3.Connection]
 
 @contextmanager
 def db_transaction(db_path: Optional[str] = None) -> Iterator[sqlite3.Connection]:
-    """Provide an explicit transaction boundary with automatic commit/rollback."""
+    """Provide an explicit immediate write transaction boundary with automatic commit/rollback."""
     conn = get_db_connection(db_path)
     try:
-        conn.execute("BEGIN;")
+        conn.execute("BEGIN IMMEDIATE;")
         yield conn
         conn.commit()
     except sqlite3.Error as exc:

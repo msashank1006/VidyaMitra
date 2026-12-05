@@ -22,12 +22,12 @@
 
 ## Latest Verification Checkpoint
 
-- **Git Branch & Model Fix:** `main` (`2610bec` updated default `GROQ_MODEL_ID` to `openai/gpt-oss-120b`; `397b5bc` checkpointed live AI verification).
-- **Backend Tests (`pytest -v`):** 47 passed, 0 failed (1 expected upstream FastAPI OpenTelemetry deprecation warning; includes focused authorization tests for `POST /api/knowledge/index`).
+- **Git Branch & Model Fix:** `main` (`2610bec` updated default `GROQ_MODEL_ID` to `openai/gpt-oss-120b`; `397b5bc` checkpointed live AI verification; `7dc031d` hardened `/api/knowledge/index`).
+- **Backend Tests (`pytest -v`):** 47 passed, 0 failed (1 expected upstream FastAPI OpenTelemetry deprecation warning; concurrent auth OTP test passed `15/15` consecutive runs after `BEGIN IMMEDIATE` transaction fix).
 - **Frontend Tests (`Vitest`):** 11 passed across 2 test files (`auth.test.jsx`, `dashboard_profile.test.jsx`).
 - **Frontend Production Build (`vite build`):** Passed cleanly (`dist/`).
-- **Dependency & Security Audits:** `pip check` (`No broken requirements found.`); `pip-audit` not installed in venv. `npm audit --audit-level=moderate` (`0 vulnerabilities`).
-- **Database Integrity:** SQLite `vidyamitra.db` schema version `4`, `PRAGMA integrity_check` returned `ok`.
+- **Dependency & Security Audits:** `pip check` (`No broken requirements found.`); OSV (`api.osv.dev`) audit of all `139` installed Python distributions found `138` clean and `1` affected package (`chromadb==1.5.9`, latest PyPI release, with `4` server-mode advisories: `CVE-2026-45829`, `CVE-2026-45830`, `CVE-2026-45831`, `CVE-2026-45833` — mitigated locally because VidyaMitra uses in-process `PersistentClient` with no exposed ChromaDB HTTP server; upgrade once patched upstream). `npm audit --audit-level=moderate` (`0 vulnerabilities`).
+- **Database Integrity & Concurrency:** SQLite `vidyamitra.db` schema version `4`, `PRAGMA integrity_check` returned `ok`; `db_transaction()` uses `BEGIN IMMEDIATE;` to eliminate `SHARED -> RESERVED` upgrade `SQLITE_BUSY` deadlocks under concurrent writes.
 - **Live E2E AI Verification (Synthetic User, Cleaned Up):** Auth (`register`/`verify-otp`/`login`/`csrf`), resume upload, GroqCloud resume evaluation (`openai/gpt-oss-120b`, score `49`), GroqCloud skill gap analysis, Hugging Face embeddings + ChromaDB indexing/search (`2` results), RAG assistant chat, interview trainer (`1` session), career planner (`4` tasks), and progress tracker all returned `HTTP 200/201`.
 - **Security Secret Rotation & Knowledge Indexing Hardening:** `JWT_SECRET_KEY`, `OTP_HMAC_SECRET`, and `CSRF_SECRET` rotated in `backend/.env` (Git-ignored) with `3` sessions revoked; `POST /api/knowledge/index` restricted via `require_knowledge_admin` (local host + `X-Knowledge-Admin-Token` when enabled, `403` for ordinary students) alongside CLI (`python -m app.rag.knowledge_rag`) and optional startup ingestion (`AUTO_INDEX_KNOWLEDGE_ON_STARTUP`), while preserving ChromaDB retrieval and RAG assistant chat.
 
