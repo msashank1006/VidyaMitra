@@ -1,86 +1,272 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { UploadCloud } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { UploadCloud, FileText, Trash2, Eye } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
-import ModuleNotice from '../components/ModuleNotice';
+import { deleteResume, getResumeDetail, listResumes, uploadResume } from '../services/api';
+
+const MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
 export default function ResumeEvaluatorPage() {
   const [selectedFile, setSelectedFile] = useState(null);
-  const [targetRole, setTargetRole] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [resumes, setResumes] = useState([]);
+  const [activePreview, setActivePreview] = useState(null);
+  const [loadingList, setLoadingList] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const loadResumes = useCallback(async () => {
+    setLoadingList(true);
+    try {
+      const data = await listResumes();
+      setResumes(data || []);
+    } catch (err) {
+      setError(err.message || 'Unable to load resume history.');
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadResumes();
+  }, [loadResumes]);
+
+  const validateAndSelect = (file) => {
+    setError('');
+    setSuccess('');
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.pdf') && !lower.endsWith('.docx')) {
+      setError('Only PDF and DOCX files are supported.');
+      return;
+    }
+    if (file.size === 0) {
+      setError('Selected file is empty.');
+      return;
+    }
+    if (file.size > MAX_SIZE_BYTES) {
+      setError('File size exceeds the 5 MB limit.');
+      return;
+    }
+    setSelectedFile(file);
+  };
+
+  const handleUpload = async () => {
+    if (!selectedFile || uploading) return;
+    setError('');
+    setSuccess('');
+    setUploading(true);
+    try {
+      const uploaded = await uploadResume(selectedFile);
+      setActivePreview(uploaded);
+      setSelectedFile(null);
+      setSuccess(`Extracted text from "${uploaded.original_filename}" successfully.`);
+      await loadResumes();
+    } catch (err) {
+      setError(err.message || 'Resume upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handlePreview = async (resumeId) => {
+    setError('');
+    try {
+      const detail = await getResumeDetail(resumeId);
+      setActivePreview(detail);
+    } catch (err) {
+      setError(err.message || 'Unable to load resume preview.');
+    }
+  };
+
+  const handleDelete = async (resumeId) => {
+    setError('');
+    setSuccess('');
+    try {
+      await deleteResume(resumeId);
+      if (activePreview?.id === resumeId) {
+        setActivePreview(null);
+      }
+      setSuccess('Resume deleted.');
+      await loadResumes();
+    } catch (err) {
+      setError(err.message || 'Unable to delete resume.');
+    }
+  };
 
   return (
     <div>
       <PageHeader
-        title="AI Resume Evaluator"
-        subtitle="Upload a PDF or DOCX resume for text extraction and structured GroqCloud evaluation."
-        action={
-          <Link to="/resume-report" className="btn btn-secondary">
-            View Report Page
-          </Link>
-        }
+        title="Resume Evaluator"
+        subtitle="Upload your PDF or DOCX resume (max 5 MB) to extract text and manage versions."
       />
 
-      <ModuleNotice message="File validation, PDF/DOCX extraction, and GroqCloud evaluation will be connected in Phases 9–10." />
+      {success && (
+        <div
+          role="status"
+          style={{
+            padding: '0.85rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--success-bg)',
+            color: 'var(--success)',
+            marginBottom: '1rem',
+            fontWeight: 500,
+          }}
+        >
+          {success}
+        </div>
+      )}
 
-      <div className="grid-2">
+      {error && (
+        <div
+          role="alert"
+          style={{
+            padding: '0.85rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            background: '#fef2f2',
+            color: '#b91c1c',
+            border: '1px solid #fecaca',
+            marginBottom: '1rem',
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="grid-2" style={{ marginBottom: '1.5rem' }}>
         <div className="card">
-          <h2 className="card-title">Upload Resume</h2>
+          <h2 className="card-title">Upload Resume (PDF / DOCX)</h2>
           <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              validateAndSelect(e.dataTransfer.files?.[0] || null);
+            }}
             style={{
-              border: '2px dashed var(--border-color)',
+              border: `2px dashed ${dragging ? 'var(--purple-600)' : 'var(--border-color)'}`,
               borderRadius: 'var(--radius-md)',
               padding: '2rem 1rem',
               textAlign: 'center',
               marginBottom: '1rem',
-              background: 'var(--bg-light)',
+              background: dragging ? 'var(--purple-50)' : 'var(--bg-light)',
             }}
           >
             <UploadCloud size={32} color="var(--purple-600)" style={{ marginBottom: '0.5rem' }} />
             <p style={{ margin: '0 0 0.75rem', fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
-              Supported formats: <strong>PDF</strong> and <strong>DOCX</strong>
+              Drag &amp; drop or select a <strong>PDF</strong> or <strong>DOCX</strong> (max 5 MB)
             </p>
             <input
+              aria-label="Resume file"
               type="file"
               accept=".pdf,.docx"
-              onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+              onChange={(e) => validateAndSelect(e.target.files?.[0] || null)}
             />
             {selectedFile && (
               <p style={{ marginTop: '0.75rem', fontSize: '0.86rem', color: 'var(--navy-900)' }}>
-                Selected: <strong>{selectedFile.name}</strong>
+                Selected: <strong>{selectedFile.name}</strong> ({Math.ceil(selectedFile.size / 1024)} KB)
               </p>
             )}
           </div>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="eval-role">Target Job Role (Optional)</label>
-            <input
-              id="eval-role"
-              className="form-input"
-              placeholder="e.g., Full Stack Developer"
-              value={targetRole}
-              onChange={(e) => setTargetRole(e.target.value)}
-            />
-          </div>
-
-          <button type="button" className="btn btn-primary" disabled={!selectedFile}>
-            Analyze Resume (Backend Pending)
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!selectedFile || uploading}
+            onClick={handleUpload}
+          >
+            {uploading ? 'Extracting Text...' : 'Upload & Extract Resume'}
           </button>
         </div>
 
         <div className="card">
-          <h2 className="card-title">Evaluation Dimensions</h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Once connected, your resume will be evaluated transparently across:
-          </p>
-          <ul style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', lineHeight: 1.85, paddingLeft: '1.2rem' }}>
-            <li>Resume completeness &amp; structure</li>
-            <li>Skills relevance &amp; target-role alignment</li>
-            <li>Project &amp; experience descriptions</li>
-            <li>Education information &amp; clarity</li>
-            <li>Actionable improvement suggestions</li>
-          </ul>
+          <h2 className="card-title">Uploaded Resumes ({resumes.length})</h2>
+          {loadingList ? (
+            <p style={{ color: 'var(--text-muted)' }}>Loading resumes...</p>
+          ) : resumes.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
+              No resumes uploaded yet.
+            </p>
+          ) : (
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {resumes.map((r) => (
+                <li
+                  key={r.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    padding: '0.75rem',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--bg-light)',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <FileText size={15} color="var(--purple-600)" />
+                      <span>{r.original_filename}</span>
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {r.file_type.toUpperCase()} • {Math.ceil(r.file_size_bytes / 1024)} KB • {r.text_length} chars
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '0.4rem 0.65rem' }}
+                      onClick={() => handlePreview(r.id)}
+                      aria-label={`Preview ${r.original_filename}`}
+                    >
+                      <Eye size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '0.4rem 0.65rem', color: '#b91c1c' }}
+                      onClick={() => handleDelete(r.id)}
+                      aria-label={`Delete ${r.original_filename}`}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
+
+      {activePreview && (
+        <div className="card">
+          <h2 className="card-title">Extracted Text Preview: {activePreview.original_filename}</h2>
+          <pre
+            style={{
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              background: 'var(--bg-light)',
+              padding: '1rem',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--border-color)',
+              maxHeight: '360px',
+              overflowY: 'auto',
+              fontSize: '0.86rem',
+              margin: 0,
+            }}
+          >
+            {activePreview.extracted_text}
+          </pre>
+        </div>
+      )}
     </div>
   );
 }

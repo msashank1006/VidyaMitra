@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     DATABASE_PATH: str = "vidyamitra.db"
     DB_BUSY_TIMEOUT_MS: int = 5000
 
+    # Resume Upload Configuration (Phase 9)
+    UPLOAD_DIR: str = "uploads"
+    MAX_UPLOAD_SIZE_MB: int = 5
+
     # JWT & Session Configuration
     JWT_SECRET_KEY: str = "dev_only_change_me_jwt_secret_key_32_chars_min"
     JWT_ALGORITHM: str = "HS256"
@@ -79,6 +83,15 @@ class Settings(BaseSettings):
         if not path.is_absolute():
             path = BACKEND_ROOT / path
         return str(path.resolve())
+
+    @property
+    def resolved_upload_dir(self) -> Path:
+        """Resolve UPLOAD_DIR consistently relative to backend/ regardless of CWD."""
+        path = Path(self.UPLOAD_DIR.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
 
     def validate_security_config(self) -> None:
         """Reject insecure or weak authentication settings in production."""

@@ -25,8 +25,9 @@ export async function apiRequest(endpoint, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
 
+  const isFormData = options.body instanceof FormData;
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers || {}),
   };
 
@@ -199,4 +200,26 @@ export async function deleteSkill(skillId) {
 
 export async function getDashboard() {
   return apiRequest('/dashboard', { method: 'GET' });
+}
+
+export async function uploadResume(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiRequest('/resumes/upload', {
+    method: 'POST',
+    body: formData,
+    timeoutMs: 20000,
+  });
+}
+
+export async function listResumes() {
+  return apiRequest('/resumes', { method: 'GET' });
+}
+
+export async function getResumeDetail(resumeId) {
+  return apiRequest(`/resumes/${resumeId}`, { method: 'GET' });
+}
+
+export async function deleteResume(resumeId) {
+  return apiRequest(`/resumes/${resumeId}`, { method: 'DELETE' });
 }
