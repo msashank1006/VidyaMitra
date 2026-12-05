@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     # GroqCloud AI Configuration (Phase 10+)
     GROQ_API_KEY: str = ""
-    GROQ_MODEL_ID: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL_ID: str = "openai/gpt-oss-120b"
     GROQ_TIMEOUT_SECONDS: float = 30.0
     GROQ_MAX_RETRIES: int = 2
 
