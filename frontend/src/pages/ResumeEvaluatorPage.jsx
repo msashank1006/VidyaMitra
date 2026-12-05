@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import { UploadCloud, FileText, Trash2, Eye } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { UploadCloud, FileText, Trash2, Eye, Sparkles } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
-import { deleteResume, getResumeDetail, listResumes, uploadResume } from '../services/api';
+import { analyzeResume, deleteResume, getResumeDetail, listResumes, uploadResume } from '../services/api';
 
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
 export default function ResumeEvaluatorPage() {
+  const navigate = useNavigate();
   const [selectedFile, setSelectedFile] = useState(null);
+  const [targetRole, setTargetRole] = useState('');
+  const [analyzingId, setAnalyzingId] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [resumes, setResumes] = useState([]);
   const [activePreview, setActivePreview] = useState(null);
@@ -94,6 +98,21 @@ export default function ResumeEvaluatorPage() {
       await loadResumes();
     } catch (err) {
       setError(err.message || 'Unable to delete resume.');
+    }
+  };
+
+  const handleAnalyze = async (resumeId) => {
+    if (analyzingId) return;
+    setError('');
+    setSuccess('');
+    setAnalyzingId(resumeId);
+    try {
+      const record = await analyzeResume(resumeId, targetRole);
+      navigate('/resume-report', { state: { reportRecord: record } });
+    } catch (err) {
+      setError(err.message || 'AI evaluation failed.');
+    } finally {
+      setAnalyzingId(null);
     }
   };
 
@@ -188,6 +207,16 @@ export default function ResumeEvaluatorPage() {
 
         <div className="card">
           <h2 className="card-title">Uploaded Resumes ({resumes.length})</h2>
+          <div className="form-group">
+            <label className="form-label" htmlFor="eval-target-role">Target Job Role for AI Evaluation</label>
+            <input
+              id="eval-target-role"
+              className="form-input"
+              placeholder="e.g., Backend Python Developer"
+              value={targetRole}
+              onChange={(e) => setTargetRole(e.target.value)}
+            />
+          </div>
           {loadingList ? (
             <p style={{ color: 'var(--text-muted)' }}>Loading resumes...</p>
           ) : resumes.length === 0 ? (
@@ -220,6 +249,16 @@ export default function ResumeEvaluatorPage() {
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}
+                      disabled={analyzingId !== null}
+                      onClick={() => handleAnalyze(r.id)}
+                    >
+                      <Sparkles size={14} />
+                      <span>{analyzingId === r.id ? 'Evaluating...' : 'Evaluate'}</span>
+                    </button>
                     <button
                       type="button"
                       className="btn btn-secondary"

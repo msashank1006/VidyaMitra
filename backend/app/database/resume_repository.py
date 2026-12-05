@@ -95,3 +95,93 @@ def delete_resume_record(
             (resume_id, user_id),
         )
         return stored
+
+
+def save_resume_analysis_record(
+    resume_id: int,
+    user_id: int,
+    target_role: str,
+    overall_score: int,
+    report_payload: Dict[str, Any],
+    model_used: str,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate JSON and persist a resume evaluation report in resume_analyses."""
+    import json
+    from app.database.repository import validate_json_text
+
+    report_json = validate_json_text(report_payload)
+    now = utc_now_iso()
+    with db_transaction(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO resume_analyses (
+                resume_id, user_id, target_role, overall_score,
+                report_json, model_used, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+            """,
+            (resume_id, user_id, target_role, overall_score, report_json, model_used, now),
+        )
+        analysis_id = int(cursor.lastrowid)
+        row = conn.execute(
+            """
+            SELECT a.id, a.resume_id, r.original_filename, a.target_role,
+                   a.overall_score, a.report_json, a.model_used, a.created_at
+            FROM resume_analyses a
+            JOIN resumes r ON r.id = a.resume_id
+            WHERE a.id = ? AND a.user_id = ?;
+            """,
+            (analysis_id, user_id),
+        ).fetchone()
+        data = dict(row)
+        data["report"] = json.loads(data.pop("report_json"))
+        return data
+
+
+def get_latest_analysis_for_resume(
+    resume_id: int, user_id: int, db_path: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """Fetch the latest saved resume analysis owned by user_id."""
+    import json
+
+    with db_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT a.id, a.resume_id, r.original_filename, a.target_role,
+                   a.overall_score, a.report_json, a.model_used, a.created_at
+            FROM resume_analyses a
+            JOIN resumes r ON r.id = a.resume_id
+            WHERE a.resume_id = ? AND a.user_id = ?
+            ORDER BY a.id DESC LIMIT 1;
+            """,
+            (resume_id, user_id),
+        ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["report"] = json.loads(data.pop("report_json"))
+        return data
+
+
+def list_analyses_for_user(user_id: int, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """List all saved resume evaluations for user_id (newest first)."""
+    import json
+
+    with db_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT a.id, a.resume_id, r.original_filename, a.target_role,
+                   a.overall_score, a.report_json, a.model_used, a.created_at
+            FROM resume_analyses a
+            JOIN resumes r ON r.id = a.resume_id
+            WHERE a.user_id = ?
+            ORDER BY a.id DESC;
+            """,
+            (user_id,),
+        ).fetchall()
+        results = []
+        for r in rows:
+            item = dict(r)
+            item["report"] = json.loads(item.pop("report_json"))
+            results.append(item)
+        return results

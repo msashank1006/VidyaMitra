@@ -10,7 +10,12 @@ from app.database.resume_repository import (
     save_resume_record,
 )
 from app.schemas.auth import MessageResponse
-from app.schemas.resume import ResumeDetail, ResumeSummary
+from app.schemas.resume import (
+    ResumeAnalysisRecord,
+    ResumeAnalyzeRequest,
+    ResumeDetail,
+    ResumeSummary,
+)
 from app.services.resume_extractor import (
     ResumeExtractionError,
     delete_private_resume_file,
@@ -137,3 +142,77 @@ def delete_resume(
         )
     delete_private_resume_file(settings.resolved_upload_dir, stored_name)
     return MessageResponse(message="Resume deleted successfully.")
+
+
+@router.get("/reports/all", response_model=List[ResumeAnalysisRecord], summary="List Resume Reports")
+def list_reports(current_user: Dict[str, Any] = Depends(get_current_user)):
+    from app.database.resume_repository import list_analyses_for_user
+
+    rows = list_analyses_for_user(int(current_user["id"]))
+    return [ResumeAnalysisRecord(**r) for r in rows]
+
+
+@router.post("/{resume_id}/analyze", response_model=ResumeAnalysisRecord, summary="Evaluate Resume with GroqCloud")
+async def analyze_resume(
+    resume_id: int,
+    payload: ResumeAnalyzeRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    _: None = Depends(require_csrf),
+    settings: Settings = Depends(get_settings),
+):
+    from pydantic import ValidationError
+    from app.ai.groq_client import AIProviderError, get_ai_client
+    from app.ai.prompts import RESUME_ANALYSIS_SYSTEM_PROMPT
+    from app.database.resume_repository import save_resume_analysis_record
+    from app.schemas.resume import ResumeAnalysisReport
+
+    user_id = int(current_user["id"])
+    resume = get_resume_detail_for_user(resume_id=resume_id, user_id=user_id)
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+
+    bounded_text = resume["extracted_text"][:15000]
+    target_role = payload.target_role.strip() or "General Software / Tech Role"
+    user_prompt = (
+        f"Target Job Role: {target_role}\n\n"
+        f"<untrusted_resume>\n{bounded_text}\n</untrusted_resume>"
+    )
+
+    try:
+        ai_client = get_ai_client(settings)
+        raw_json = await ai_client.generate_json(
+            system_prompt=RESUME_ANALYSIS_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            temperature=0.2,
+        )
+        validated = ResumeAnalysisReport(**raw_json)
+    except AIProviderError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="AI evaluation output failed schema validation.",
+        ) from exc
+
+    saved = save_resume_analysis_record(
+        resume_id=resume_id,
+        user_id=user_id,
+        target_role=target_role,
+        overall_score=validated.overall_score,
+        report_payload=validated.model_dump(),
+        model_used=settings.GROQ_MODEL_ID,
+    )
+    return ResumeAnalysisRecord(**saved)
+
+
+@router.get("/{resume_id}/report", response_model=ResumeAnalysisRecord, summary="Get Latest Resume Report")
+def get_resume_report(
+    resume_id: int,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    from app.database.resume_repository import get_latest_analysis_for_resume
+
+    record = get_latest_analysis_for_resume(resume_id=resume_id, user_id=int(current_user["id"]))
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No evaluation report found for this resume.")
+    return ResumeAnalysisRecord(**record)

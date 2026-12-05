@@ -8,6 +8,6 @@
 | 6 | SQLite Database Integration | Done | `8f1f7b4` | Built-in `sqlite3`, 12 tables, schema v2, ownership guards |
 | 7 | Authentication & SMS OTP | Done | `1bfa9bb` | Argon2id, PyJWT, HttpOnly cookies, CSRF, `test_local` outbox, 34 backend + 7 frontend tests |
 | 8 | Student Dashboard & Profile | Done | `3addf9f` | Schema v4, `/api/profile`, `/api/dashboard`, autocomplete, 38 backend + 11 frontend tests |
-| 9 | Resume Upload & Extraction | Done | Pending push | PDF/DOCX validation, `pypdf` & `python-docx` extraction, 2/2 tests passed |
-| 10 | GroqCloud AI Resume Evaluation | In Progress | — | GroqCloud service, prompt templates, Pydantic report validation |
-| 11–21 | Skill Gap, Embeddings, RAG, Assistant, Interview, Planner, Tracker, Integration, Security, Docs & Deployment | Pending | — | Sequential implementation |
+| 9 | Resume Upload & Extraction | Done | `134f309` | PDF/DOCX validation, `pypdf` & `python-docx` extraction, 2/2 tests passed |
+| 10 | GroqCloud AI Resume Evaluation | Done | Pending push | GroqCloud async client, Pydantic report schema, `resume_analyses` persistence, mocked AI tests passed (live `GROQ_API_KEY` pending) |
+| 11 | Skill Gap Analysis | In Progress | — | Skill normalization, target role comparison, `skill_gaps` persistence |

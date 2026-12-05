@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_MB: int = 5
 
+    # GroqCloud AI Configuration (Phase 10+)
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL_ID: str = "llama-3.3-70b-versatile"
+    GROQ_TIMEOUT_SECONDS: float = 30.0
+    GROQ_MAX_RETRIES: int = 2
+
     # JWT & Session Configuration
     JWT_SECRET_KEY: str = "dev_only_change_me_jwt_secret_key_32_chars_min"
     JWT_ALGORITHM: str = "HS256"

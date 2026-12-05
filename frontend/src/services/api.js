@@ -223,3 +223,19 @@ export async function getResumeDetail(resumeId) {
 export async function deleteResume(resumeId) {
   return apiRequest(`/resumes/${resumeId}`, { method: 'DELETE' });
 }
+
+export async function analyzeResume(resumeId, targetRole = '') {
+  return apiRequest(`/resumes/${resumeId}/analyze`, {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify({ target_role: targetRole }),
+  });
+}
+
+export async function getResumeReport(resumeId) {
+  return apiRequest(`/resumes/${resumeId}/report`, { method: 'GET' });
+}
+
+export async function listResumeReports() {
+  return apiRequest('/resumes/reports/all', { method: 'GET' });
+}
