@@ -19,3 +19,12 @@ class HealthResponse(BaseModel):
     environment: str
     version: str
     timestamp: str
+
+
+class DatabaseHealthResponse(BaseModel):
+    """Response schema for the /api/health/db readiness endpoint."""
+
+    status: str
+    database: str
+    schema_version: int
+    timestamp: str

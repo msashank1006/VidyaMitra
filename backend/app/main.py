@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 import time
 import uuid
@@ -6,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.health import router as health_router
 from app.config import get_settings
+from app.database.migrations import initialize_database
 from app.schemas.health import RootResponse
 from app.utils.exceptions import register_exception_handlers
 from app.utils.logging_config import request_id_ctx, setup_logging
@@ -13,6 +15,14 @@ from app.utils.logging_config import request_id_ctx, setup_logging
 settings = get_settings()
 setup_logging(settings.LOG_LEVEL)
 logger = logging.getLogger("vidyamitra.main")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialize SQLite schema safely on application startup."""
+    schema_version = initialize_database()
+    logger.info("SQLite database initialized (schema_version=%s)", schema_version)
+    yield
 
 
 def create_app() -> FastAPI:
@@ -24,6 +34,7 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
