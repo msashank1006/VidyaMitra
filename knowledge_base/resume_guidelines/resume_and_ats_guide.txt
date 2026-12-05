@@ -1,0 +1,15 @@
+# Resume Writing & ATS Readability Guidelines
+
+1. Structure & Length:
+   - Keep student and early-career resumes concise (1 page preferred).
+   - Use clear standard section headings: Summary, Education, Technical Skills, Projects, Experience, Certifications.
+   - Avoid multi-column tables, text boxes, or embedded images that Applicant Tracking Systems (ATS) may misparse.
+
+2. Bullet Points & Impact:
+   - Start each project or internship bullet with a strong action verb (Built, Implemented, Optimized, Automated, Designed).
+   - Include measurable outcomes where accurate (e.g., latency reduction, test coverage, dataset size) without fabricating numbers.
+   - Mention the exact technologies used inside each project bullet, not only in the Skills section.
+
+3. ATS Keyword Alignment:
+   - Mirror relevant terminology from the target job description truthfully when you have hands-on experience with those tools.
+   - Use standard file formats: text-based PDF or DOCX (never scanned image-only PDFs).

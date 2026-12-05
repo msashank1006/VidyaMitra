@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: vidyamitra-backend
+    runtime: python
+    rootDir: backend
+    plan: starter
+    numInstances: 1
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health/db
+    disk:
+      name: vidyamitra-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "False"
+      - key: DATABASE_PATH
+        value: /var/data/vidyamitra.db
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+      - key: CHROMA_PERSIST_DIRECTORY
+        value: /var/data/chroma_db
+      - key: COOKIE_SECURE
+        value: "True"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: DEV_SMS_OUTBOX_ENABLED
+        value: "False"
+      - key: SMS_PROVIDER
+        value: msg91

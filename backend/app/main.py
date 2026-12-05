@@ -5,10 +5,15 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.assistant import router as assistant_router
 from app.api.auth import router as auth_router
+from app.api.career import router as career_router
 from app.api.dashboard import router as dashboard_router
 from app.api.health import router as health_router
+from app.api.interview import router as interview_router
+from app.api.knowledge import router as knowledge_router
 from app.api.profile import router as profile_router
+from app.api.progress import router as progress_router
 from app.api.resumes import router as resumes_router
 from app.api.skills import router as skills_router
 from app.config import get_settings
@@ -78,6 +83,11 @@ def create_app() -> FastAPI:
     app.include_router(dashboard_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")
     app.include_router(skills_router, prefix="/api")
+    app.include_router(knowledge_router, prefix="/api")
+    app.include_router(assistant_router, prefix="/api")
+    app.include_router(interview_router, prefix="/api")
+    app.include_router(career_router, prefix="/api")
+    app.include_router(progress_router, prefix="/api")
 
     @app.get("/", response_model=RootResponse, tags=["Root"], summary="API Root")
     def read_root() -> RootResponse:

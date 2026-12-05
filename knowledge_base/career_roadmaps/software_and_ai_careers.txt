@@ -1,0 +1,12 @@
+# Software Engineering, AI/ML Career Paths & Placement Roadmap
+
+1. Backend / Full-Stack Software Engineer Path:
+   - Core stack: Python (FastAPI/Django) or Node.js, SQL/SQLite/PostgreSQL, React/HTML/CSS/JS, Git/GitHub, unit & integration testing (pytest/Vitest).
+   - Portfolio projects: Build 2–3 deployed end-to-end apps with authentication, database persistence, and automated tests.
+
+2. Generative AI & Machine Learning Engineer Path:
+   - Core stack: Python, NumPy/Pandas, Scikit-learn/PyTorch basics, LLM APIs, prompt engineering with strict JSON validation, vector embeddings, and RAG (LangChain + ChromaDB).
+   - Key engineering practices: hallucination guardrails, prompt injection defenses, latency/cost awareness, and retrieval quality evaluation.
+
+3. Weekly Placement Preparation Routine:
+   - Split weekly hours across: 40% coding/DSA practice, 35% portfolio project building, 15% core CS/SQL fundamentals, and 10% mock interviews & resume iteration.

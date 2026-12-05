@@ -1,65 +1,163 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
-import ModuleNotice from '../components/ModuleNotice';
+import { getInterviewHistory, submitInterviewAnswer } from '../services/api';
 
 export default function MockInterviewPage() {
+  const location = useLocation();
+  const [session, setSession] = useState(location.state?.session || null);
+  const [activeIdx, setActiveIdx] = useState(0);
   const [answer, setAnswer] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!session) {
+      getInterviewHistory()
+        .then((list) => {
+          if (list?.length) setSession(list[0]);
+        })
+        .catch(() => null);
+    }
+  }, [session]);
+
+  if (!session) {
+    return (
+      <div>
+        <PageHeader
+          title="Mock Interview Session"
+          subtitle="Start a session from Interview Trainer to practice."
+          action={<Link to="/interview-trainer" className="btn btn-primary">Go to Interview Trainer</Link>}
+        />
+        <div className="card">No active interview session found.</div>
+      </div>
+    );
+  }
+
+  const questions = session.questions || [];
+  const currentQ = questions[activeIdx];
+
+  const handleSubmitAnswer = async (e) => {
+    e.preventDefault();
+    if (!currentQ || submitting || answer.trim().length < 5) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const updated = await submitInterviewAnswer({
+        sessionId: session.id,
+        questionNumber: currentQ.question_number,
+        userAnswer: answer.trim(),
+      });
+      setSession(updated);
+      setAnswer('');
+    } catch (err) {
+      setError(err.message || 'Unable to evaluate answer.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div>
       <PageHeader
-        title="Mock Interview Session"
-        subtitle="Answer one question at a time and receive rubric-based AI evaluation."
-        action={
-          <Link to="/interview-trainer" className="btn btn-secondary">
-            Back to Interview Setup
-          </Link>
-        }
+        title={`Mock Interview: ${session.job_role}`}
+        subtitle={`${session.interview_type.toUpperCase()} • ${session.difficulty} • Status: ${session.status}${session.overall_score !== null ? ` • Overall: ${session.overall_score}/100` : ''}`}
+        action={<Link to="/interview-trainer" className="btn btn-secondary">Back to Setup</Link>}
       />
 
-      <ModuleNotice message="Live question generation and answer evaluation will be connected in Phase 15." />
+      {error && (
+        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+          {error}
+        </div>
+      )}
 
-      <div className="grid-2">
-        <div className="card">
-          <span className="badge badge-purple" style={{ marginBottom: '0.75rem' }}>
-            Question Prompt
-          </span>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-            No active question yet. Start a session from the Interview Trainer once the backend
-            API is connected to receive your first generated question.
-          </p>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        {questions.map((q, idx) => (
+          <button
+            key={q.id}
+            type="button"
+            className={`btn ${idx === activeIdx ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '0.4rem 0.85rem', fontSize: '0.84rem' }}
+            onClick={() => {
+              setActiveIdx(idx);
+              setError('');
+            }}
+          >
+            Q{q.question_number} {q.score !== null ? `(${q.score})` : ''}
+          </button>
+        ))}
+      </div>
 
-          <div className="form-group" style={{ marginTop: '1rem' }}>
-            <label className="form-label" htmlFor="mock-answer">Your Answer</label>
-            <textarea
-              id="mock-answer"
-              rows={6}
-              className="form-textarea"
-              placeholder="Write your structured answer here..."
-              value={answer}
-              onChange={(e) => setAnswer(e.target.value)}
-            />
+      {currentQ && (
+        <div className="grid-2">
+          <div className="card">
+            <span className="badge badge-purple" style={{ marginBottom: '0.75rem' }}>
+              Question {currentQ.question_number} of {questions.length}
+            </span>
+            <p style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--navy-900)' }}>
+              {currentQ.question_text}
+            </p>
+
+            {currentQ.user_answer ? (
+              <div>
+                <div className="form-label">Your Submitted Answer</div>
+                <p style={{ background: 'var(--bg-light)', padding: '0.85rem', borderRadius: 'var(--radius-sm)', fontSize: '0.9rem' }}>
+                  {currentQ.user_answer}
+                </p>
+                {activeIdx < questions.length - 1 && (
+                  <button type="button" className="btn btn-primary" onClick={() => setActiveIdx(activeIdx + 1)}>
+                    Next Question
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitAnswer}>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="mock-answer">Your Answer</label>
+                  <textarea
+                    id="mock-answer"
+                    rows={6}
+                    className="form-textarea"
+                    placeholder="Write your structured answer here (min 5 chars)..."
+                    value={answer}
+                    onChange={(e) => setAnswer(e.target.value)}
+                    required
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={submitting || answer.trim().length < 5}>
+                  {submitting ? 'Evaluating...' : 'Submit Answer'}
+                </button>
+              </form>
+            )}
           </div>
 
-          <button type="button" className="btn btn-primary" disabled={!answer.trim()}>
-            Submit Answer for Evaluation (Backend Pending)
-          </button>
+          <div className="card">
+            <h2 className="card-title">Evaluation Feedback</h2>
+            {!currentQ.evaluation ? (
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
+                Submit your answer to receive rubric scores, strengths, improvements, and a suggested stronger answer.
+              </p>
+            ) : (
+              <div>
+                <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--purple-600)', marginBottom: '0.75rem' }}>
+                  Score: {currentQ.evaluation.score} / 100
+                </div>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  Correctness: {currentQ.evaluation.rubric.correctness} • Relevance: {currentQ.evaluation.rubric.relevance} • Clarity: {currentQ.evaluation.rubric.clarity} • Completeness: {currentQ.evaluation.rubric.completeness}
+                </p>
+                <strong>Strengths:</strong>
+                <ul>{currentQ.evaluation.strengths.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                <strong>Improvements:</strong>
+                <ul>{currentQ.evaluation.improvements.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                <strong>Suggested Answer:</strong>
+                <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: 0 }}>
+                  {currentQ.evaluation.suggested_answer}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
-
-        <div className="card">
-          <h2 className="card-title">Evaluation Feedback</h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
-            After submitting an answer, you will see:
-          </p>
-          <ul style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.85, paddingLeft: '1.2rem' }}>
-            <li>Rubric score (correctness, relevance, clarity, completeness)</li>
-            <li>What was done well (strengths)</li>
-            <li>Specific areas for improvement</li>
-            <li>Suggested stronger answer</li>
-          </ul>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

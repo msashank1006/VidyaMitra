@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     GROQ_TIMEOUT_SECONDS: float = 30.0
     GROQ_MAX_RETRIES: int = 2
 
+    # Embeddings & RAG Configuration (Phases 12-13)
+    EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    CHROMA_PERSIST_DIRECTORY: str = "../vector_storage/chroma_db"
+    KNOWLEDGE_BASE_DIR: str = "../knowledge_base"
+    RAG_TOP_K: int = 4
+
     # JWT & Session Configuration
     JWT_SECRET_KEY: str = "dev_only_change_me_jwt_secret_key_32_chars_min"
     JWT_ALGORITHM: str = "HS256"
@@ -97,6 +103,21 @@ class Settings(BaseSettings):
         if not path.is_absolute():
             path = BACKEND_ROOT / path
         path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    @property
+    def resolved_chroma_dir(self) -> Path:
+        path = Path(self.CHROMA_PERSIST_DIRECTORY.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    @property
+    def resolved_knowledge_dir(self) -> Path:
+        path = Path(self.KNOWLEDGE_BASE_DIR.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
         return path.resolve()
 
     def validate_security_config(self) -> None:

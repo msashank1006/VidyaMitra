@@ -1,64 +1,127 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import AutocompleteInput from '../components/AutocompleteInput';
 import PageHeader from '../components/PageHeader';
-import ModuleNotice from '../components/ModuleNotice';
+import { TARGET_ROLES } from '../data/profileSuggestions';
+import { generateCareerRoadmap, listCareerPlans } from '../services/api';
 
 export default function CareerPlannerPage() {
+  const navigate = useNavigate();
   const [targetRole, setTargetRole] = useState('');
   const [timeframe, setTimeframe] = useState('3-months');
+  const [plans, setPlans] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    listCareerPlans()
+      .then((list) => setPlans(list || []))
+      .catch((err) => setError(err.message || 'Unable to load saved career plans.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleGenerate = async (e) => {
+    e.preventDefault();
+    if (generating || !targetRole.trim()) return;
+    setError('');
+    setGenerating(true);
+    try {
+      const created = await generateCareerRoadmap({
+        targetRole: targetRole.trim(),
+        timeframe,
+      });
+      navigate('/learning-roadmap', { state: { plan: created } });
+    } catch (err) {
+      setError(err.message || 'Unable to generate career roadmap.');
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   return (
     <div>
       <PageHeader
         title="Career Planner"
-        subtitle="Generate personalized career recommendations and structured preparation roadmaps."
-        action={
-          <Link to="/learning-roadmap" className="btn btn-secondary">
-            View Learning Roadmap
-          </Link>
-        }
+        subtitle="Generate a personalized career and placement roadmap from your profile, skills, and goals."
       />
 
-      <ModuleNotice message="Career recommendations and roadmap generation via GroqCloud will be connected in Phase 16." />
+      {error && (
+        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+          {error}
+        </div>
+      )}
 
       <div className="grid-2">
-        <div className="card">
+        <form onSubmit={handleGenerate} className="card">
           <h2 className="card-title">Roadmap Inputs</h2>
           <div className="form-group">
             <label className="form-label" htmlFor="cp-role">Target Career Role</label>
-            <input
+            <AutocompleteInput
               id="cp-role"
-              className="form-input"
               placeholder="e.g., Generative AI Engineer"
               value={targetRole}
               onChange={(e) => setTargetRole(e.target.value)}
+              suggestions={TARGET_ROLES}
+              required
             />
           </div>
 
           <div className="form-group">
             <label className="form-label" htmlFor="cp-time">Preparation Timeframe</label>
-            <select
-              id="cp-time"
-              className="form-select"
-              value={timeframe}
-              onChange={(e) => setTimeframe(e.target.value)}
-            >
+            <select id="cp-time" className="form-select" value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>
               <option value="1-month">1 Month</option>
               <option value="3-months">3 Months</option>
               <option value="6-months">6 Months</option>
             </select>
           </div>
 
-          <button type="button" className="btn btn-primary" disabled={!targetRole.trim()}>
-            Generate Career Roadmap (Backend Pending)
+          <button type="submit" className="btn btn-primary" disabled={generating || !targetRole.trim()}>
+            {generating ? 'Generating Roadmap...' : 'Generate Career Roadmap'}
           </button>
-        </div>
+        </form>
 
         <div className="card">
-          <h2 className="card-title">Saved Career Plans</h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0 }}>
-            No career plans generated yet. Saved roadmaps will load from SQLite.
-          </p>
+          <h2 className="card-title">Saved Career Plans ({plans.length})</h2>
+          {loading ? (
+            <p style={{ color: 'var(--text-muted)' }}>Loading plans...</p>
+          ) : plans.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0 }}>
+              No career plans generated yet.
+            </p>
+          ) : (
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {plans.map((p) => (
+                <li
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '0.65rem 0.85rem',
+                    background: 'var(--bg-light)',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-color)',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{p.recommended_role}</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {p.timeframe} • {p.completion_percentage}% tasks completed
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }}
+                    onClick={() => navigate('/learning-roadmap', { state: { plan: p } })}
+                  >
+                    Open
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </div>

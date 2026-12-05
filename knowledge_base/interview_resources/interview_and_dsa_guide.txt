@@ -1,0 +1,13 @@
+# Interview Preparation & DSA Fundamentals
+
+1. Behavioral & HR Interviews (STAR Method):
+   - Structure answers using Situation, Task, Action, and Result.
+   - Keep answers focused (60 to 120 seconds) and highlight your personal contribution, trade-offs, and what you learned.
+   - Common HR topics: teamwork conflicts, tight deadlines, handling failure, and why you want the role.
+
+2. Data Structures & Algorithms (DSA) Preparation:
+   - Core topics: Arrays, Strings, Hash Maps, Two Pointers, Sliding Window, Stacks, Queues, Linked Lists, Trees, Graphs (BFS/DFS), Binary Search, Recursion, and Dynamic Programming.
+   - Always clarify constraints and edge cases first, explain brute-force vs optimal time/space complexity (Big-O), and trace through a small example before coding.
+
+3. Technical & System Design Basics:
+   - Be ready to explain your resume projects end-to-end: architecture, database schema, authentication, error handling, and testing strategy.

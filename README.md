@@ -1,94 +1,132 @@
 # VidyaMitra – The Intelligent Career Agent
 
-AI-Powered Resume Evaluator, Trainer & Career Planner.
+AI-Powered Resume Evaluator, Trainer & Career Planner built with **React**, **FastAPI**, **SQLite (`sqlite3`)**, **GroqCloud**, **Hugging Face Embeddings (`all-MiniLM-L6-v2`)**, **LangChain**, and **ChromaDB**.
 
-## Overview
+---
 
-VidyaMitra is a Generative AI career mentoring platform built with:
-- **Frontend:** React (Vite)
-- **Backend:** Python + FastAPI
-- **Database:** SQLite + SQLAlchemy
-- **AI Engine:** GroqCloud LLM
-- **Embeddings & RAG:** Hugging Face Sentence Transformers + LangChain + ChromaDB
+## System Architecture
 
-## Project Structure
+```mermaid
+flowchart LR
+    UI["React + Vite Frontend (Vercel)"] -->|"HttpOnly Cookies + CSRF"| API["FastAPI REST API (Render)"]
+    API -->|"sqlite3 + Parameterized SQL"| DB["SQLite (vidyamitra.db)"]
+    API -->|"PDF/DOCX Extraction"| DOC["pypdf + python-docx"]
+    API -->|"All-MiniLM-L6-v2"| EMB["Hugging Face Embeddings"]
+    EMB -->|"Persistent Vectors"| VEC["ChromaDB (vector_storage/chroma_db)"]
+    API -->|"Structured JSON & Chat"| LLM["GroqCloud LLM"]
+    API -->|"OTP Interface"| SMS["test_local (Dev) / MSG91 (Prod Pending)"]
+```
+
+## End-to-End Student Workflow
+
+```mermaid
+flowchart TD
+    R["Register + Mobile OTP"] --> L["Login (HttpOnly JWT + Refresh Rotation)"]
+    L --> P["Student Profile & Skills"]
+    P --> U["Resume Upload (PDF/DOCX)"]
+    U --> E["AI Resume Evaluation (GroqCloud)"]
+    E --> G["Skill Gap Analysis"]
+    G --> I["AI Interview Trainer & Mock Sessions"]
+    I --> C["AI Career Planner & Learning Tasks"]
+    C --> T["Progress Tracker & Dashboard"]
+    G --> A["RAG AI Career Assistant (ChromaDB + GroqCloud)"]
+```
+
+## Database ER Overview (Schema v4)
+
+```mermaid
+erDiagram
+    users ||--o| student_profiles : owns
+    users ||--o{ resumes : uploads
+    resumes ||--o{ resume_analyses : evaluated_by
+    users ||--o{ skills : has
+    users ||--o{ skill_gaps : analyzes
+    users ||--o{ interview_sessions : takes
+    interview_sessions ||--o{ interview_answers : contains
+    users ||--o{ career_plans : generates
+    career_plans ||--o{ learning_tasks : tracks
+    users ||--o{ chat_history : chats
+    users ||--o{ otp_verifications : verifies
+    users ||--o{ auth_sessions : authenticates
+```
+
+---
+
+## Folder Structure
 
 ```text
 VidyaMitra/
-├── frontend/          # React user interface
-├── backend/           # FastAPI REST API, database models, AI & RAG services
-├── knowledge_base/    # Trusted career documents for RAG ingestion
-├── vector_storage/    # Local ChromaDB persistent vector store
-├── tests/             # Pytest test suite
+├── frontend/                  # React + Vite + Vitest UI (vercel.json included)
+├── backend/                   # FastAPI REST API, sqlite3 database, AI & RAG services
+├── knowledge_base/            # Curated career documents for ChromaDB ingestion
+├── vector_storage/            # Local ChromaDB persistent storage (gitignored)
+├── tests/                     # Pytest suite (isolated temp DBs & mocked external APIs)
+├── render.yaml                # Render deployment blueprint (persistent disk + single instance)
+├── PROJECT_PROGRESS.md        # Milestone & test checkpoint tracker
 ├── .gitignore
 └── README.md
 ```
 
-## Local Setup (Phase 3)
+---
 
-### Prerequisites
-- Python 3.10+
-- Node.js 18+ and npm
-- Git
+## Local Setup & Execution
 
-### Backend Virtual Environment
+### 1. Backend Setup
 ```powershell
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip==26.3
 pip install -r requirements.txt
+copy .env.example .env
+uvicorn app.main:app --reload --port 8000
 ```
 
-### Environment Variables
-Copy `backend/.env.example` to `backend/.env` and fill in values as each integration phase begins. Never commit `.env` to Git.
-
-## Database Architecture (Phase 6 – SQLite)
-
-VidyaMitra uses Python's built-in `sqlite3` module (`backend/app/database/`) with:
-- **Configuration:** `DATABASE_PATH` (default `vidyamitra.db`) and `DB_BUSY_TIMEOUT_MS` (default `5000`) in `backend/.env`. Relative paths resolve against `backend/` regardless of terminal working directory.
-- **Connection & Safety:** Every connection enables `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, and `PRAGMA journal_mode = WAL` (Write-Ahead Logging improves local read/write concurrency). All SQL queries use parameterized `?` placeholders and explicit `BEGIN`/`COMMIT`/`ROLLBACK` transactions.
-- **Initialization & Migrations:** FastAPI's `lifespan` calls `initialize_database()` on startup, tracking schema versions in `schema_migrations`. Migrations are idempotent and wrapped in transactions so failed updates roll back cleanly.
-- **Health Endpoints:**
-  - `GET /api/health` verifies database readiness internally via `SELECT 1` while preserving the standard health JSON contract.
-  - `GET /api/health/db` reports dedicated SQLite readiness (`status`, `database`, `schema_version`) without exposing file paths or SQL.
-- **12 Application Tables:** `users`, `student_profiles`, `resumes`, `resume_analyses`, `skills`, `skill_gaps`, `interview_sessions`, `interview_answers`, `career_plans`, `learning_tasks`, `chat_history`, `otp_verifications` (plus `schema_migrations`).
-- **Cross-User Ownership & JSON Checks:** Composite foreign keys (`(resume_id, user_id)`, `(session_id, user_id)`, `(plan_id, user_id)`) and `skills` ownership triggers prevent cross-user parent references, while `CHECK (json_valid(...))` and `validate_json_text()` enforce JSON integrity.
-- **Phase 7 Auth & OTP Storage Contract:** Plaintext passwords and OTPs are never stored; Phase 7 will store Argon2/bcrypt password hashes in `users.password_hash` and keyed HMAC-SHA256 OTP digests in `otp_verifications.otp_hash` with 5-minute expiration, max 5 attempts, resend cooldowns, and single-use `is_consumed` enforcement.
-
-### Testing & Troubleshooting
+### 2. Local Development OTP Verification (`SMS_PROVIDER=test_local`)
+During local development, `SMS_PROVIDER=test_local` writes expiring 6-digit test OTPs to gitignored `backend/.dev_otp_outbox.json`. Read the latest OTP locally with:
 ```powershell
-.\backend\venv\Scripts\python.exe -m pytest -v
+.\backend\venv\Scripts\python.exe backend\app\services\dev_otp_reader.py
 ```
-- **Database locked error:** Ensure no external SQLite browser holds an exclusive write lock; `DB_BUSY_TIMEOUT_MS` can be increased if needed.
-- **Deployment (Render):** Mount a persistent disk and set `DATABASE_PATH=/var/data/vidyamitra.db` on a single backend instance (Render's default filesystem is ephemeral).
 
-## Authentication & SMS OTP Architecture (Phase 7)
+### 3. Frontend Setup
+```powershell
+cd frontend
+npm install
+copy .env.example .env
+npm run dev
+```
 
-- **Password Hashing:** `argon2-cffi` (Argon2id, `time_cost=3`, `memory_cost=65536 KiB`, `parallelism=4`) executed via bounded worker threads (`CapacityLimiter(4)`). Minimum 12 chars, max 128 chars, Unicode & spaces allowed, common passwords rejected.
-- **OTP Security:** Cryptographically random 6-digit codes (`secrets.randbelow`), 5-minute expiration, 5 max attempts per challenge, 60s resend cooldown, 3 resends per 15-minute window, single-use atomic consumption, and context-bound keyed HMAC-SHA256 digests (`OTP_HMAC_SECRET`).
-- **JWT & Sessions:** Short-lived HS256 JWT access tokens (15 min) + opaque SHA-256-hashed refresh tokens (7 days) stored in `auth_sessions` with refresh token rotation and reuse detection (revoking the entire session family).
-- **Cookies & CSRF:** Tokens are stored in `HttpOnly` cookies (`vidyamitra_access` on `/api`, `vidyamitra_refresh` on `/api/auth`), never in `localStorage`/`sessionStorage`. State-changing requests validate `Origin` and `X-CSRF-Token` against `vidyamitra_csrf`.
-- **SMS Abstraction & Test Mode:** `SMSProvider` interface in `backend/app/services/sms_service.py`. Automated tests use `FakeSMSProvider`; local dev uses `SMS_PROVIDER=test_local` (rejected automatically in `APP_ENV=production`) which writes expiring test OTPs to gitignored `backend/.dev_otp_outbox.json`. Run `.\backend\venv\Scripts\python.exe backend\app\services\dev_otp_reader.py` in a local terminal to read the latest test OTP.
-- **Mandatory Pending Task Before Public Production Deployment (MSG91):** Real SMS OTP delivery using **MSG91** is intentionally deferred until final deployment preparation to avoid development expenses. Before public production launch:
-  1. Complete MSG91 account verification and DLT entity/header/template registration (or configure MSG91 OTP Widget/default routing).
-  2. Implement the `Msg91SMSProvider` adapter behind `SMSProvider` and set `SMS_PROVIDER=msg91`, `DEV_SMS_OUTBOX_ENABLED=False`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`, and `MSG91_SENDER_ID` in production environment variables.
-  3. Production startup (`Settings.validate_security_config()`) intentionally rejects `test_local`, `fake`, or `DEV_SMS_OUTBOX_ENABLED=True` so insecure test SMS settings can never run in production.
-- **Production Deployment Note (Vercel + Render):** Because separate `.vercel.app` and `.onrender.com` domains are cross-site, use a same-site custom domain (e.g., `app.yourdomain.com` + `api.yourdomain.com`) or reverse proxy so `SameSite=Lax` `HttpOnly` cookies work cleanly without weakening security.
-- **Recovery Limitation:** SMS-based password recovery carries inherent SIM-swap/carrier interception risks; users are never auto-logged in after reset and all existing sessions are revoked.
+### 4. Automated Testing
+```powershell
+# Backend (uses isolated temp SQLite DBs & mocked AI/SMS providers)
+.\backend\venv\Scripts\python.exe -m pytest -v
 
-## Student Dashboard & Profile (Phase 8)
+# Frontend (Vitest + React Testing Library)
+cd frontend
+npm test
+npm run build
+```
 
-- **Profile Management (`GET/PATCH /api/profile`, `GET /api/profile/completion`, `GET/POST /api/profile/skills`, `DELETE /api/profile/skills/{id}`):**
-  - Stores personal, academic, and career fields in `student_profiles` (migration `v4`) and normalized skills in `skills`.
-  - Enforces read-only verified email/mobile, safe `http://`/`https://` URL validation, academic score scale bounds, CSRF protection, and strict per-user ownership.
-- **Personalized Dashboard (`GET /api/dashboard`):**
-  - Aggregates real SQLite counts, latest resume score (if available), profile completion percentage, and chronological activity from stored records without fake data.
+---
+
+## API Endpoints Summary
+
+- **Health:** `GET /`, `GET /api/health`, `GET /api/health/db`
+- **Auth:** `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/send-otp`, `POST /api/auth/verify-otp`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/me`
+- **Profile & Dashboard:** `GET/PATCH /api/profile`, `GET /api/profile/completion`, `GET/POST /api/profile/skills`, `DELETE /api/profile/skills/{id}`, `GET /api/dashboard`, `GET /api/progress`
+- **Resumes & Skills:** `POST /api/resumes/upload`, `GET /api/resumes`, `GET /api/resumes/{id}`, `DELETE /api/resumes/{id}`, `POST /api/resumes/{id}/analyze`, `GET /api/resumes/{id}/report`, `GET /api/resumes/reports/all`, `GET /api/skills`, `POST /api/skills/analyze`, `GET /api/skills/gaps`
+- **Interview, Career & RAG Assistant:** `POST /api/interview/start`, `POST /api/interview/answer`, `GET /api/interview/history`, `POST /api/career/roadmap`, `GET /api/career/plans`, `PATCH /api/career/tasks/{id}`, `POST /api/knowledge/index`, `GET /api/knowledge/documents`, `POST /api/knowledge/search`, `POST /api/assistant/chat`, `GET/DELETE /api/assistant/history`
+
+---
+
+## Deployment & Pending External Integrations (Phase 21)
+
+- **GroqCloud (`GROQ_API_KEY`):** Required in `backend/.env` (or Render env vars) for live AI resume evaluation, skill gaps, mock interviews, career plans, and assistant responses.
+- **MSG91 Live SMS (Mandatory Before Public Production):** Currently deferred (`test_local` is rejected in `APP_ENV=production`). Complete MSG91 KYC + DLT/OTP Widget setup, implement `Msg91SMSProvider` in `backend/app/services/sms_service.py`, and set `SMS_PROVIDER=msg91`, `DEV_SMS_OUTBOX_ENABLED=False`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`, `MSG91_SENDER_ID`.
+- **Render + Vercel Persistence & Cookies:**
+  - Render free filesystems are ephemeral; mount a persistent disk at `/var/data` (`render.yaml`) with `numInstances: 1` for SQLite, uploads, and ChromaDB.
+  - Because `.vercel.app` and `.onrender.com` are cross-site, use a same-site custom domain (e.g., `app.yourdomain.com` + `api.yourdomain.com`) or reverse proxy so `SameSite=Lax` `HttpOnly` cookies work cleanly.
 
 ## Known Upstream Warnings
 
-- **FastAPI OpenTelemetry (`opentelemetry._logs` DeprecationWarning):**
-  - **Cause:** `fastapi==0.165.1` (latest at time of setup) imports `opentelemetry._logs` in `fastapi/telemetry/_api.py`, which `opentelemetry-api==1.46.1` deprecated in favor of `opentelemetry.logs`.
-  - **Impact:** None on runtime behavior or API correctness; appears only in `pytest` warning output.
-  - **Resolution:** Preserved without suppression; will resolve naturally when FastAPI updates its telemetry import in a future release.
-
+- **FastAPI OpenTelemetry (`opentelemetry._logs` DeprecationWarning):** `fastapi==0.165.1` imports `opentelemetry._logs` in `fastapi/telemetry/_api.py`, which `opentelemetry-api==1.46.1` deprecated in favor of `opentelemetry.logs`. Preserved unsuppressed; zero runtime impact.

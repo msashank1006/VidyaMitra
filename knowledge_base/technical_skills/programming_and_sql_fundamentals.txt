@@ -1,0 +1,12 @@
+# Programming, API & SQL Database Fundamentals
+
+1. Clean Code & Backend APIs:
+   - Separate routing, business logic, schema validation, and database access into distinct modules.
+   - Use proper HTTP status codes (200 OK, 201 Created, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 409 Conflict, 422 Validation Error).
+   - Validate all untrusted inputs and return structured error responses without leaking stack traces.
+
+2. SQL & Relational Databases:
+   - Use parameterized queries (`?` placeholders) to prevent SQL injection.
+   - Enforce primary keys, foreign keys, unique constraints, and indexes on frequently queried columns (such as `user_id`, `email`).
+   - Wrap multi-step state changes in atomic transactions (`BEGIN`, `COMMIT`, `ROLLBACK`).
+   - Understand normalization (1NF–3NF), JOIN types (INNER, LEFT), and query indexing trade-offs.

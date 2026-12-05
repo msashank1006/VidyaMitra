@@ -251,3 +251,79 @@ export async function analyzeSkillGap(targetRole, resumeId = null) {
 export async function listSkillGaps() {
   return apiRequest('/skills/gaps', { method: 'GET' });
 }
+
+export async function chatWithAssistant(message) {
+  return apiRequest('/assistant/chat', {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify({ message }),
+  });
+}
+
+export async function getChatHistory() {
+  return apiRequest('/assistant/history', { method: 'GET' });
+}
+
+export async function clearChatHistory() {
+  return apiRequest('/assistant/history', { method: 'DELETE' });
+}
+
+export async function indexKnowledgeBase() {
+  return apiRequest('/knowledge/index', { method: 'POST', timeoutMs: 30000 });
+}
+
+export async function startInterview({ jobRole, interviewType, difficulty, numQuestions = 3 }) {
+  return apiRequest('/interview/start', {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify({
+      job_role: jobRole,
+      interview_type: interviewType,
+      difficulty,
+      num_questions: numQuestions,
+    }),
+  });
+}
+
+export async function submitInterviewAnswer({ sessionId, questionNumber, userAnswer }) {
+  return apiRequest('/interview/answer', {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify({
+      session_id: sessionId,
+      question_number: questionNumber,
+      user_answer: userAnswer,
+    }),
+  });
+}
+
+export async function getInterviewHistory() {
+  return apiRequest('/interview/history', { method: 'GET' });
+}
+
+export async function getInterviewSession(sessionId) {
+  return apiRequest(`/interview/sessions/${sessionId}`, { method: 'GET' });
+}
+
+export async function generateCareerRoadmap({ targetRole, timeframe }) {
+  return apiRequest('/career/roadmap', {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify({ target_role: targetRole, timeframe }),
+  });
+}
+
+export async function listCareerPlans() {
+  return apiRequest('/career/plans', { method: 'GET' });
+}
+
+export async function toggleLearningTask(taskId, isCompleted) {
+  return apiRequest(`/career/tasks/${taskId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_completed: isCompleted }),
+  });
+}
+
+export async function getProgress() {
+  return apiRequest('/progress', { method: 'GET' });
+}
