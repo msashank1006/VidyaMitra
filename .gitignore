@@ -45,6 +45,7 @@ chroma_db/
 *.log
 *.tmp
 *.temp
+.dev_otp_outbox.json
 .DS_Store
 Thumbs.db
 .vscode/

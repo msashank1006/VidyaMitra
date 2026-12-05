@@ -1,28 +1,89 @@
 /**
  * Centralized API service for communicating with the FastAPI backend.
+ * Uses HttpOnly cookies (credentials: 'include') and double-submit CSRF headers.
  */
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
 
+function getCookie(name) {
+  const match = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.split('=')[1]) : '';
+}
+
+export async function ensureCsrfToken() {
+  const existing = getCookie('vidyamitra_csrf');
+  if (existing) {
+    return existing;
+  }
+  const data = await apiRequest('/auth/csrf', { method: 'GET', skipRefresh: true });
+  return data?.csrf_token || getCookie('vidyamitra_csrf');
+}
+
 export async function apiRequest(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+
+  if (isMutation) {
+    let csrf = getCookie('vidyamitra_csrf');
+    if (!csrf && endpoint !== '/auth/csrf') {
+      const res = await fetch(`${API_BASE_URL}/auth/csrf`, { credentials: 'include' });
+      if (res.ok) {
+        const csrfData = await res.json().catch(() => null);
+        csrf = csrfData?.csrf_token || getCookie('vidyamitra_csrf');
+      }
+    }
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf;
+    }
+  }
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 8000);
+  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 10000);
 
   try {
     const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
       ...options,
+      method,
+      credentials: 'include',
+      signal: controller.signal,
+      headers,
     });
 
-    const data = await response.json().catch(() => null);
+    if (
+      response.status === 401 &&
+      !options.skipRefresh &&
+      !endpoint.startsWith('/auth/login') &&
+      !endpoint.startsWith('/auth/refresh')
+    ) {
+      const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': getCookie('vidyamitra_csrf'),
+        },
+      });
+      if (refreshRes.ok) {
+        return apiRequest(endpoint, { ...options, skipRefresh: true });
+      }
+    }
 
+    const data = await response.json().catch(() => null);
     if (!response.ok) {
-      const message = data?.message || `API request failed with status ${response.status}`;
-      throw new Error(message);
+      const message =
+        data?.detail ||
+        data?.message ||
+        `API request failed with status ${response.status}`;
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
     }
 
     return data;
@@ -32,7 +93,82 @@ export async function apiRequest(endpoint, options = {}) {
 }
 
 export async function getHealthStatus() {
-  return apiRequest('/health');
+  return apiRequest('/health', { skipRefresh: true });
+}
+
+export async function registerUser({ fullName, email, mobileNumber, password }) {
+  return apiRequest('/auth/register', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({
+      full_name: fullName,
+      email,
+      mobile_number: mobileNumber,
+      password,
+    }),
+  });
+}
+
+export async function sendOtp({ challengeId, email, purpose }) {
+  return apiRequest('/auth/send-otp', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({
+      challenge_id: challengeId || null,
+      email: email || null,
+      purpose,
+    }),
+  });
+}
+
+export async function verifyOtp({ challengeId, otp, purpose }) {
+  return apiRequest('/auth/verify-otp', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({
+      challenge_id: challengeId,
+      otp,
+      purpose,
+    }),
+  });
+}
+
+export async function loginUser({ email, password }) {
+  return apiRequest('/auth/login', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function logoutUser() {
+  return apiRequest('/auth/logout', {
+    method: 'POST',
+    skipRefresh: true,
+  });
+}
+
+export async function forgotPassword({ email }) {
+  return apiRequest('/auth/forgot-password', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword({ resetToken, newPassword }) {
+  return apiRequest('/auth/reset-password', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({
+      reset_token: resetToken,
+      new_password: newPassword,
+    }),
+  });
+}
+
+export async function fetchCurrentUser() {
+  return apiRequest('/auth/me', { method: 'GET' });
 }
 
 export { API_BASE_URL };

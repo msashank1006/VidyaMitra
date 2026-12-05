@@ -20,6 +20,40 @@ class Settings(BaseSettings):
     DATABASE_PATH: str = "vidyamitra.db"
     DB_BUSY_TIMEOUT_MS: int = 5000
 
+    # JWT & Session Configuration
+    JWT_SECRET_KEY: str = "dev_only_change_me_jwt_secret_key_32_chars_min"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ISSUER: str = "vidyamitra-api"
+    JWT_AUDIENCE: str = "vidyamitra-client"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 10
+
+    # OTP & Registration Security
+    OTP_HMAC_SECRET: str = "dev_only_change_me_otp_hmac_secret_32_chars_min"
+    OTP_EXPIRE_MINUTES: int = 5
+    OTP_MAX_ATTEMPTS: int = 5
+    OTP_RESEND_COOLDOWN_SECONDS: int = 60
+    OTP_RESEND_LIMIT_15M: int = 3
+    PENDING_REGISTRATION_TTL_HOURS: int = 24
+
+    # SMS Provider Configuration
+    SMS_PROVIDER: str = "test_local"
+    SMS_TIMEOUT_SECONDS: float = 5.0
+    DEV_SMS_OUTBOX_ENABLED: bool = True
+
+    # Cookie & CSRF Configuration
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
+    COOKIE_DOMAIN: str = ""
+    CSRF_SECRET: str = "dev_only_change_me_csrf_secret_32_chars_min"
+    TRUSTED_PROXIES: str = ""
+
+    # Authentication Rate Limiting
+    AUTH_LOGIN_MAX_ATTEMPTS: int = 5
+    AUTH_LOGIN_WINDOW_SECONDS: int = 300
+    AUTH_OTP_SEND_MAX_PER_HOUR: int = 8
+
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_ROOT / ".env"),
         env_file_encoding="utf-8",
@@ -45,6 +79,31 @@ class Settings(BaseSettings):
         if not path.is_absolute():
             path = BACKEND_ROOT / path
         return str(path.resolve())
+
+    def validate_security_config(self) -> None:
+        """Reject insecure or weak authentication settings in production."""
+        if self.JWT_ALGORITHM != "HS256":
+            raise ValueError("Unsupported JWT_ALGORITHM; only HS256 is permitted.")
+        if self.APP_ENV.lower() == "production":
+            for name, val in (
+                ("JWT_SECRET_KEY", self.JWT_SECRET_KEY),
+                ("OTP_HMAC_SECRET", self.OTP_HMAC_SECRET),
+                ("CSRF_SECRET", self.CSRF_SECRET),
+            ):
+                if (
+                    len(val) < 32
+                    or "dev_only" in val.lower()
+                    or "replace_with" in val.lower()
+                ):
+                    raise ValueError(f"{name} must be a strong secret in production.")
+            if self.JWT_SECRET_KEY == self.OTP_HMAC_SECRET:
+                raise ValueError("OTP_HMAC_SECRET must be distinct from JWT_SECRET_KEY.")
+            if not self.COOKIE_SECURE:
+                raise ValueError("COOKIE_SECURE must be True in production.")
+            if self.SMS_PROVIDER in ("test_local", "fake") or self.DEV_SMS_OUTBOX_ENABLED:
+                raise ValueError("Test-only SMS settings cannot be enabled in production.")
+            if "*" in self.cors_origins_list:
+                raise ValueError("Wildcard CORS origins are forbidden with credentials.")
 
 
 @lru_cache

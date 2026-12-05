@@ -1,15 +1,41 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import ModuleNotice from '../components/ModuleNotice';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { login } = useAuth();
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  const successBanner = location.state?.successMessage || '';
+  const redirectTo = location.state?.from || '/dashboard';
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    navigate('/dashboard');
+    if (submitting) return;
+    setError('');
+
+    if (!email.trim() || !password) {
+      setError('Please enter both your email address and password.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await login({ email: email.trim(), password });
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setError(err.message || 'Unable to sign in. Please check your credentials.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -20,7 +46,39 @@ export default function LoginPage() {
           Sign in to your VidyaMitra student account.
         </p>
 
-        <ModuleNotice message="UI preview only. Real JWT authentication will be connected in Phase 7." />
+        {successBanner && (
+          <div
+            role="status"
+            style={{
+              padding: '0.8rem 1rem',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--success-bg)',
+              color: 'var(--success)',
+              fontSize: '0.88rem',
+              marginBottom: '1rem',
+              fontWeight: 500,
+            }}
+          >
+            {successBanner}
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            style={{
+              padding: '0.8rem 1rem',
+              borderRadius: 'var(--radius-sm)',
+              background: '#fef2f2',
+              color: '#b91c1c',
+              border: '1px solid #fecaca',
+              fontSize: '0.88rem',
+              marginBottom: '1rem',
+            }}
+          >
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
@@ -32,21 +90,44 @@ export default function LoginPage() {
               placeholder="student@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
               required
             />
           </div>
 
           <div className="form-group">
             <label className="form-label" htmlFor="login-password">Password</label>
-            <input
-              id="login-password"
-              type="password"
-              className="form-input"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+            <div style={{ position: 'relative' }}>
+              <input
+                id="login-password"
+                type={showPassword ? 'text' : 'password'}
+                className="form-input"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                style={{ paddingRight: '2.5rem' }}
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                style={{
+                  position: 'absolute',
+                  right: '0.65rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '0.2rem',
+                }}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1rem' }}>
@@ -55,8 +136,8 @@ export default function LoginPage() {
             </Link>
           </div>
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-            Continue to Dashboard (Preview)
+          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
+            {submitting ? 'Signing In...' : 'Sign In'}
           </button>
         </form>
 

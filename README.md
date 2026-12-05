@@ -63,6 +63,20 @@ VidyaMitra uses Python's built-in `sqlite3` module (`backend/app/database/`) wit
 - **Database locked error:** Ensure no external SQLite browser holds an exclusive write lock; `DB_BUSY_TIMEOUT_MS` can be increased if needed.
 - **Deployment (Render):** Mount a persistent disk and set `DATABASE_PATH=/var/data/vidyamitra.db` on a single backend instance (Render's default filesystem is ephemeral).
 
+## Authentication & SMS OTP Architecture (Phase 7)
+
+- **Password Hashing:** `argon2-cffi` (Argon2id, `time_cost=3`, `memory_cost=65536 KiB`, `parallelism=4`) executed via bounded worker threads (`CapacityLimiter(4)`). Minimum 12 chars, max 128 chars, Unicode & spaces allowed, common passwords rejected.
+- **OTP Security:** Cryptographically random 6-digit codes (`secrets.randbelow`), 5-minute expiration, 5 max attempts per challenge, 60s resend cooldown, 3 resends per 15-minute window, single-use atomic consumption, and context-bound keyed HMAC-SHA256 digests (`OTP_HMAC_SECRET`).
+- **JWT & Sessions:** Short-lived HS256 JWT access tokens (15 min) + opaque SHA-256-hashed refresh tokens (7 days) stored in `auth_sessions` with refresh token rotation and reuse detection (revoking the entire session family).
+- **Cookies & CSRF:** Tokens are stored in `HttpOnly` cookies (`vidyamitra_access` on `/api`, `vidyamitra_refresh` on `/api/auth`), never in `localStorage`/`sessionStorage`. State-changing requests validate `Origin` and `X-CSRF-Token` against `vidyamitra_csrf`.
+- **SMS Abstraction & Test Mode:** `SMSProvider` interface in `backend/app/services/sms_service.py`. Automated tests use `FakeSMSProvider`; local dev uses `SMS_PROVIDER=test_local` (rejected automatically in `APP_ENV=production`) which writes expiring test OTPs to gitignored `backend/.dev_otp_outbox.json`. Run `.\backend\venv\Scripts\python.exe backend\app\services\dev_otp_reader.py` in a local terminal to read the latest test OTP.
+- **Mandatory Pending Task Before Public Production Deployment (MSG91):** Real SMS OTP delivery using **MSG91** is intentionally deferred until final deployment preparation to avoid development expenses. Before public production launch:
+  1. Complete MSG91 account verification and DLT entity/header/template registration (or configure MSG91 OTP Widget/default routing).
+  2. Implement the `Msg91SMSProvider` adapter behind `SMSProvider` and set `SMS_PROVIDER=msg91`, `DEV_SMS_OUTBOX_ENABLED=False`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`, and `MSG91_SENDER_ID` in production environment variables.
+  3. Production startup (`Settings.validate_security_config()`) intentionally rejects `test_local`, `fake`, or `DEV_SMS_OUTBOX_ENABLED=True` so insecure test SMS settings can never run in production.
+- **Production Deployment Note (Vercel + Render):** Because separate `.vercel.app` and `.onrender.com` domains are cross-site, use a same-site custom domain (e.g., `app.yourdomain.com` + `api.yourdomain.com`) or reverse proxy so `SameSite=Lax` `HttpOnly` cookies work cleanly without weakening security.
+- **Recovery Limitation:** SMS-based password recovery carries inherent SIM-swap/carrier interception risks; users are never auto-logged in after reset and all existing sessions are revoked.
+
 ## Known Upstream Warnings
 
 - **FastAPI OpenTelemetry (`opentelemetry._logs` DeprecationWarning):**
