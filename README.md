@@ -36,7 +36,17 @@ VidyaMitra/
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip==26.3
+pip install -r requirements.txt
 ```
 
 ### Environment Variables
 Copy `backend/.env.example` to `backend/.env` and fill in values as each integration phase begins. Never commit `.env` to Git.
+
+## Known Upstream Warnings
+
+- **FastAPI OpenTelemetry (`opentelemetry._logs` DeprecationWarning):**
+  - **Cause:** `fastapi==0.165.1` (latest at time of setup) imports `opentelemetry._logs` in `fastapi/telemetry/_api.py`, which `opentelemetry-api==1.46.1` deprecated in favor of `opentelemetry.logs`.
+  - **Impact:** None on runtime behavior or API correctness; appears only in `pytest` warning output.
+  - **Resolution:** Preserved without suppression; will resolve naturally when FastAPI updates its telemetry import in a future release.
+
