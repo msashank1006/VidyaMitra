@@ -239,3 +239,15 @@ export async function getResumeReport(resumeId) {
 export async function listResumeReports() {
   return apiRequest('/resumes/reports/all', { method: 'GET' });
 }
+
+export async function analyzeSkillGap(targetRole, resumeId = null) {
+  return apiRequest('/skills/analyze', {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify({ target_role: targetRole, resume_id: resumeId }),
+  });
+}
+
+export async function listSkillGaps() {
+  return apiRequest('/skills/gaps', { method: 'GET' });
+}

@@ -9,5 +9,7 @@
 | 7 | Authentication & SMS OTP | Done | `1bfa9bb` | Argon2id, PyJWT, HttpOnly cookies, CSRF, `test_local` outbox, 34 backend + 7 frontend tests |
 | 8 | Student Dashboard & Profile | Done | `3addf9f` | Schema v4, `/api/profile`, `/api/dashboard`, autocomplete, 38 backend + 11 frontend tests |
 | 9 | Resume Upload & Extraction | Done | `134f309` | PDF/DOCX validation, `pypdf` & `python-docx` extraction, 2/2 tests passed |
-| 10 | GroqCloud AI Resume Evaluation | Done | Pending push | GroqCloud async client, Pydantic report schema, `resume_analyses` persistence, mocked AI tests passed (live `GROQ_API_KEY` pending) |
-| 11 | Skill Gap Analysis | In Progress | — | Skill normalization, target role comparison, `skill_gaps` persistence |
+| 10 | GroqCloud AI Resume Evaluation | Done | `8d3f952` | GroqCloud async client, Pydantic report schema, `resume_analyses` persistence, mocked AI tests passed (live `GROQ_API_KEY` pending) |
+| 11 | Skill Gap Analysis | Done | Pending push | Verified skills vs role comparison, `skill_gaps` persistence, match %, React UI |
+| 12 | Hugging Face Embeddings | In Progress | — | `sentence-transformers/all-MiniLM-L6-v2` embeddings & token-aware chunking |
+| 13–21 | RAG, Assistant, Interview, Planner, Tracker, Integration, Security, Docs & Deployment | Pending | — | Sequential implementation |

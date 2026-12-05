@@ -10,6 +10,7 @@ from app.api.dashboard import router as dashboard_router
 from app.api.health import router as health_router
 from app.api.profile import router as profile_router
 from app.api.resumes import router as resumes_router
+from app.api.skills import router as skills_router
 from app.config import get_settings
 from app.database.migrations import initialize_database
 from app.schemas.health import RootResponse
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(profile_router, prefix="/api")
     app.include_router(dashboard_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")
+    app.include_router(skills_router, prefix="/api")
 
     @app.get("/", response_model=RootResponse, tags=["Root"], summary="API Root")
     def read_root() -> RootResponse:
