@@ -77,6 +77,14 @@ VidyaMitra uses Python's built-in `sqlite3` module (`backend/app/database/`) wit
 - **Production Deployment Note (Vercel + Render):** Because separate `.vercel.app` and `.onrender.com` domains are cross-site, use a same-site custom domain (e.g., `app.yourdomain.com` + `api.yourdomain.com`) or reverse proxy so `SameSite=Lax` `HttpOnly` cookies work cleanly without weakening security.
 - **Recovery Limitation:** SMS-based password recovery carries inherent SIM-swap/carrier interception risks; users are never auto-logged in after reset and all existing sessions are revoked.
 
+## Student Dashboard & Profile (Phase 8)
+
+- **Profile Management (`GET/PATCH /api/profile`, `GET /api/profile/completion`, `GET/POST /api/profile/skills`, `DELETE /api/profile/skills/{id}`):**
+  - Stores personal, academic, and career fields in `student_profiles` (migration `v4`) and normalized skills in `skills`.
+  - Enforces read-only verified email/mobile, safe `http://`/`https://` URL validation, academic score scale bounds, CSRF protection, and strict per-user ownership.
+- **Personalized Dashboard (`GET /api/dashboard`):**
+  - Aggregates real SQLite counts, latest resume score (if available), profile completion percentage, and chronological activity from stored records without fake data.
+
 ## Known Upstream Warnings
 
 - **FastAPI OpenTelemetry (`opentelemetry._logs` DeprecationWarning):**

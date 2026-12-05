@@ -6,7 +6,9 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
+from app.api.dashboard import router as dashboard_router
 from app.api.health import router as health_router
+from app.api.profile import router as profile_router
 from app.config import get_settings
 from app.database.migrations import initialize_database
 from app.schemas.health import RootResponse
@@ -70,6 +72,8 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
     app.include_router(health_router, prefix="/api")
     app.include_router(auth_router, prefix="/api")
+    app.include_router(profile_router, prefix="/api")
+    app.include_router(dashboard_router, prefix="/api")
 
     @app.get("/", response_model=RootResponse, tags=["Root"], summary="API Root")
     def read_root() -> RootResponse:

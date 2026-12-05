@@ -172,3 +172,31 @@ export async function fetchCurrentUser() {
 }
 
 export { API_BASE_URL };
+
+export async function getProfile() {
+  return apiRequest('/profile', { method: 'GET' });
+}
+
+export async function updateProfile(payload) {
+  return apiRequest('/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function addSkill({ skillName, category = 'technical' }) {
+  return apiRequest('/profile/skills', {
+    method: 'POST',
+    body: JSON.stringify({ skill_name: skillName, category }),
+  });
+}
+
+export async function deleteSkill(skillId) {
+  return apiRequest(`/profile/skills/${skillId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getDashboard() {
+  return apiRequest('/dashboard', { method: 'GET' });
+}

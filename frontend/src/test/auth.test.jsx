@@ -49,28 +49,61 @@ describe('VidyaMitra Frontend Authentication', () => {
 
   it('restores authenticated session on refresh and allows logout', async () => {
     const user = userEvent.setup();
-    const fetchSpy = mockFetchSequence([
-      { ok: true, status: 200, body: { csrf_token: 'csrf123' } },
-      {
-        ok: true,
-        status: 200,
-        body: {
-          id: 1,
-          full_name: 'Asha Student',
-          email: 'asha@example.com',
-          mobile_masked: '+91******3210',
-          is_mobile_verified: true,
-          account_status: 'active',
-        },
-      },
-      { ok: true, status: 200, body: { status: 'healthy', app_name: 'VidyaMitra', version: '0.1.0' } },
-      { ok: true, status: 200, body: { message: 'Logged out successfully.' } },
-    ]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      if (path === '/api/auth/csrf') {
+        return { ok: true, status: 200, json: async () => ({ csrf_token: 'csrf123' }) };
+      }
+      if (path === '/api/auth/me') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 1,
+            full_name: 'Asha Student',
+            email: 'asha@example.com',
+            mobile_masked: '+91******3210',
+            is_mobile_verified: true,
+            account_status: 'active',
+          }),
+        };
+      }
+      if (path === '/api/dashboard') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            welcome_name: 'Asha Student',
+            target_role: '',
+            profile_completion: { percentage: 8, completed_fields: 1, total_fields: 12, missing_suggestions: [] },
+            resumes_count: 0,
+            analyses_count: 0,
+            latest_resume_score: null,
+            latest_resume_role: '',
+            skills_count: 0,
+            technical_skills_count: 0,
+            soft_skills_count: 0,
+            skill_gaps_count: 0,
+            interview_sessions_count: 0,
+            completed_interviews_count: 0,
+            average_interview_score: null,
+            career_plans_count: 0,
+            total_learning_tasks: 0,
+            completed_learning_tasks: 0,
+            recent_activity: [],
+          }),
+        };
+      }
+      if (path === '/api/auth/logout') {
+        return { ok: true, status: 200, json: async () => ({ message: 'Logged out successfully.' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 'healthy', app_name: 'VidyaMitra', version: '0.1.0' }) };
+    });
 
     renderAppAt(['/dashboard']);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /student dashboard/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /welcome, asha student/i })).toBeInTheDocument();
     });
     expect(screen.getByText('Asha Student')).toBeInTheDocument();
 

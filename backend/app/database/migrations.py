@@ -152,10 +152,37 @@ def _migration_v3_auth_and_sessions(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_v4_extended_student_profile(conn: sqlite3.Connection) -> None:
+    """Add extended personal, academic, and career fields to student_profiles."""
+    existing_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(student_profiles);").fetchall()
+    }
+    new_columns = (
+        ("location", "TEXT NOT NULL DEFAULT ''"),
+        ("college", "TEXT NOT NULL DEFAULT ''"),
+        ("branch", "TEXT NOT NULL DEFAULT ''"),
+        ("current_year", "TEXT NOT NULL DEFAULT ''"),
+        ("graduation_year", "INTEGER"),
+        ("academic_score", "REAL"),
+        ("score_scale", "TEXT NOT NULL DEFAULT 'cgpa_10'"),
+        ("preferred_industry", "TEXT NOT NULL DEFAULT ''"),
+        ("experience_level", "TEXT NOT NULL DEFAULT ''"),
+        ("preferred_work_location", "TEXT NOT NULL DEFAULT ''"),
+        ("github_url", "TEXT NOT NULL DEFAULT ''"),
+        ("linkedin_url", "TEXT NOT NULL DEFAULT ''"),
+        ("portfolio_url", "TEXT NOT NULL DEFAULT ''"),
+    )
+    for col_name, col_def in new_columns:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE student_profiles ADD COLUMN {col_name} {col_def};")
+
+
 MIGRATIONS: Tuple[Tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "initial_vidyamitra_schema", _migration_v1_initial_schema),
     (2, "enforce_ownership_and_json_constraints", _migration_v2_ownership_and_json_constraints),
     (3, "auth_sessions_reset_and_rate_limits", _migration_v3_auth_and_sessions),
+    (4, "extended_student_profile_fields", _migration_v4_extended_student_profile),
 )
 
 
