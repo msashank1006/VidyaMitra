@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     CHROMA_PERSIST_DIRECTORY: str = "../vector_storage/chroma_db"
     KNOWLEDGE_BASE_DIR: str = "../knowledge_base"
     RAG_TOP_K: int = 4
+    KNOWLEDGE_ADMIN_TOKEN: str = ""
+    KNOWLEDGE_INDEX_LOCAL_ONLY: bool = True
+    AUTO_INDEX_KNOWLEDGE_ON_STARTUP: bool = False
 
     # JWT & Session Configuration
     JWT_SECRET_KEY: str = "dev_only_change_me_jwt_secret_key_32_chars_min"
@@ -144,6 +147,13 @@ class Settings(BaseSettings):
                 raise ValueError("Test-only SMS settings cannot be enabled in production.")
             if "*" in self.cors_origins_list:
                 raise ValueError("Wildcard CORS origins are forbidden with credentials.")
+            admin_token = self.KNOWLEDGE_ADMIN_TOKEN.strip()
+            if admin_token and (
+                len(admin_token) < 32
+                or "dev_only" in admin_token.lower()
+                or "replace_with" in admin_token.lower()
+            ):
+                raise ValueError("KNOWLEDGE_ADMIN_TOKEN must be a strong secret when configured in production.")
 
 
 @lru_cache

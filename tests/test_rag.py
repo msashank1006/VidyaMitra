@@ -97,10 +97,12 @@ def test_idempotent_ingestion_and_chromadb_retrieval(isolated_rag_env):
     assert hits[0]["source_name"] == "resume_and_ats_guide.txt"
 
 
-def test_knowledge_api_endpoints_protected_and_functional(isolated_rag_env):
+def test_knowledge_api_endpoints_protected_and_functional(isolated_rag_env, monkeypatch):
     fake_sms, _ = isolated_rag_env
     with TestClient(app) as client:
         assert client.get("/api/knowledge/documents").status_code == 401
+        # Unauthenticated indexing is rejected
+        assert client.post("/api/knowledge/index").status_code == 403
 
         reg = client.post("/api/auth/register", json={
             "full_name": "RAG Tester", "email": "rag@example.com", "mobile_number": "+919876543701", "password": "StrongPassword!2026"
@@ -110,9 +112,46 @@ def test_knowledge_api_endpoints_protected_and_functional(isolated_rag_env):
         client.post("/api/auth/login", json={"email": "rag@example.com", "password": "StrongPassword!2026"})
         csrf = client.cookies.get("vidyamitra_csrf")
 
-        idx = client.post("/api/knowledge/index", headers={"X-CSRF-Token": csrf})
+        # Ordinary authenticated students must NOT trigger knowledge indexing (token unset)
+        student_idx = client.post("/api/knowledge/index", headers={"X-CSRF-Token": csrf})
+        assert student_idx.status_code == 403
+
+        # Even when an admin token is configured, ordinary students without or with wrong token get 403
+        admin_secret = "local_admin_knowledge_token_at_least_32_chars_long"
+        monkeypatch.setenv("KNOWLEDGE_ADMIN_TOKEN", admin_secret)
+        get_settings.cache_clear()
+
+        assert client.post("/api/knowledge/index", headers={"X-CSRF-Token": csrf}).status_code == 403
+        assert client.post(
+            "/api/knowledge/index",
+            headers={"X-CSRF-Token": csrf, "X-Knowledge-Admin-Token": "wrong_token"},
+        ).status_code == 403
+
+        # Non-local forwarded client IP must be rejected even with valid admin token
+        monkeypatch.setenv("TRUSTED_PROXIES", "testclient")
+        get_settings.cache_clear()
+        assert client.post(
+            "/api/knowledge/index",
+            headers={"X-Knowledge-Admin-Token": admin_secret, "X-Forwarded-For": "203.0.113.10"},
+        ).status_code == 403
+        monkeypatch.delenv("TRUSTED_PROXIES", raising=False)
+        get_settings.cache_clear()
+
+        # Untrusted Origin rejected even with valid admin token
+        assert client.post(
+            "/api/knowledge/index",
+            headers={"X-Knowledge-Admin-Token": admin_secret, "Origin": "https://evil.example.com"},
+        ).status_code == 403
+
+        # Trusted local administrative request succeeds
+        idx = client.post("/api/knowledge/index", headers={"X-Knowledge-Admin-Token": admin_secret})
         assert idx.status_code == 200
         assert idx.json()["indexed_files"] >= 4
+
+        # Ordinary authenticated student can still list documents and run semantic search
+        docs = client.get("/api/knowledge/documents")
+        assert docs.status_code == 200
+        assert len(docs.json()) >= 4
 
         search = client.post(
             "/api/knowledge/search",
@@ -121,3 +160,20 @@ def test_knowledge_api_endpoints_protected_and_functional(isolated_rag_env):
         )
         assert search.status_code == 200
         assert len(search.json()) >= 1
+
+
+def test_production_rejects_weak_knowledge_admin_token():
+    from app.config import Settings
+
+    bad_prod = Settings(
+        APP_ENV="production",
+        JWT_SECRET_KEY="A" * 40,
+        OTP_HMAC_SECRET="B" * 40,
+        CSRF_SECRET="C" * 40,
+        COOKIE_SECURE=True,
+        SMS_PROVIDER="msg91",
+        DEV_SMS_OUTBOX_ENABLED=False,
+        KNOWLEDGE_ADMIN_TOKEN="too_short",
+    )
+    with pytest.raises(ValueError):
+        bad_prod.validate_security_config()

@@ -22,14 +22,14 @@
 
 ## Latest Verification Checkpoint
 
-- **Git Branch & Model Fix:** `main` (`2610bec` updated default `GROQ_MODEL_ID` to `openai/gpt-oss-120b` after live GroqCloud verification).
-- **Backend Tests (`pytest -v`):** 46 passed, 0 failed (1 expected upstream FastAPI OpenTelemetry deprecation warning).
+- **Git Branch & Model Fix:** `main` (`2610bec` updated default `GROQ_MODEL_ID` to `openai/gpt-oss-120b`; `397b5bc` checkpointed live AI verification).
+- **Backend Tests (`pytest -v`):** 47 passed, 0 failed (1 expected upstream FastAPI OpenTelemetry deprecation warning; includes focused authorization tests for `POST /api/knowledge/index`).
 - **Frontend Tests (`Vitest`):** 11 passed across 2 test files (`auth.test.jsx`, `dashboard_profile.test.jsx`).
 - **Frontend Production Build (`vite build`):** Passed cleanly (`dist/`).
-- **Dependency & Security Audits:** `pip check` (`No broken requirements found.`), `npm audit --audit-level=moderate` (`0 vulnerabilities`).
+- **Dependency & Security Audits:** `pip check` (`No broken requirements found.`); `pip-audit` not installed in venv. `npm audit --audit-level=moderate` (`0 vulnerabilities`).
 - **Database Integrity:** SQLite `vidyamitra.db` schema version `4`, `PRAGMA integrity_check` returned `ok`.
 - **Live E2E AI Verification (Synthetic User, Cleaned Up):** Auth (`register`/`verify-otp`/`login`/`csrf`), resume upload, GroqCloud resume evaluation (`openai/gpt-oss-120b`, score `49`), GroqCloud skill gap analysis, Hugging Face embeddings + ChromaDB indexing/search (`2` results), RAG assistant chat, interview trainer (`1` session), career planner (`4` tasks), and progress tracker all returned `HTTP 200/201`.
-- **Security Secret Rotation:** `JWT_SECRET_KEY`, `OTP_HMAC_SECRET`, and `CSRF_SECRET` rotated in `backend/.env` (Git-ignored); `3` active sessions revoked (`secret_rotation`), outstanding OTP/reset challenges invalidated, and existing user accounts/data preserved.
+- **Security Secret Rotation & Knowledge Indexing Hardening:** `JWT_SECRET_KEY`, `OTP_HMAC_SECRET`, and `CSRF_SECRET` rotated in `backend/.env` (Git-ignored) with `3` sessions revoked; `POST /api/knowledge/index` restricted via `require_knowledge_admin` (local host + `X-Knowledge-Admin-Token` when enabled, `403` for ordinary students) alongside CLI (`python -m app.rag.knowledge_rag`) and optional startup ingestion (`AUTO_INDEX_KNOWLEDGE_ON_STARTUP`), while preserving ChromaDB retrieval and RAG assistant chat.
 
 ## Remaining Tasks Before Public Launch
 

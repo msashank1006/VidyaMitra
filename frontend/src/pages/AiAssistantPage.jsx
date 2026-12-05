@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Send, Trash2, BookOpen } from 'lucide-react';
+import { Send, Trash2 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
-import { chatWithAssistant, clearChatHistory, getChatHistory, indexKnowledgeBase } from '../services/api';
+import { chatWithAssistant, clearChatHistory, getChatHistory } from '../services/api';
 
 const SUGGESTED_QUESTIONS = [
   'How should I structure my resume for ATS readability?',
@@ -15,7 +15,6 @@ export default function AiAssistantPage() {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [indexing, setIndexing] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
@@ -63,37 +62,16 @@ export default function AiAssistantPage() {
     }
   };
 
-  const handleIndexKb = async () => {
-    if (indexing) return;
-    setError('');
-    setInfo('');
-    setIndexing(true);
-    try {
-      const res = await indexKnowledgeBase();
-      setInfo(`Knowledge base ready (${res.total_chunks} chunks indexed).`);
-    } catch (err) {
-      setError(err.message || 'Unable to index knowledge base.');
-    } finally {
-      setIndexing(false);
-    }
-  };
-
   return (
     <div>
       <PageHeader
         title="AI Career Assistant"
         subtitle="Ask career questions grounded in your profile and VidyaMitra's ChromaDB knowledge base."
         action={
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary" onClick={handleIndexKb} disabled={indexing}>
-              <BookOpen size={15} />
-              <span>{indexing ? 'Indexing...' : 'Sync Knowledge Base'}</span>
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={handleClear} disabled={messages.length === 0}>
-              <Trash2 size={15} />
-              <span>New Chat</span>
-            </button>
-          </div>
+          <button type="button" className="btn btn-secondary" onClick={handleClear} disabled={messages.length === 0}>
+            <Trash2 size={15} />
+            <span>New Chat</span>
+          </button>
         }
       />
 

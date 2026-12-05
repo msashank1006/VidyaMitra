@@ -1,7 +1,7 @@
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.dependencies import get_current_user, require_csrf
+from app.api.dependencies import get_current_user, require_csrf, require_knowledge_admin
 from app.rag.knowledge_rag import (
     KnowledgeBaseError,
     ingest_knowledge_base,
@@ -18,12 +18,11 @@ from app.schemas.knowledge import (
 router = APIRouter(prefix="/knowledge", tags=["Knowledge Base (RAG)"])
 
 
-@router.post("/index", response_model=KnowledgeIngestResponse, summary="Ingest Career Knowledge Base")
+@router.post("/index", response_model=KnowledgeIngestResponse, summary="Ingest Career Knowledge Base (Admin/Local Only)")
 def index_knowledge_base(
-    current_user: Dict[str, Any] = Depends(get_current_user),
-    _: None = Depends(require_csrf),
+    _: None = Depends(require_knowledge_admin),
 ) -> KnowledgeIngestResponse:
-    """Idempotently ingest trusted career documents into ChromaDB."""
+    """Idempotently ingest trusted career documents into ChromaDB (admin/local workflow only)."""
     try:
         result = ingest_knowledge_base()
         return KnowledgeIngestResponse(**result)

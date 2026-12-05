@@ -181,3 +181,12 @@ def retrieve_relevant_chunks(
             }
         )
     return chunks
+
+
+if __name__ == "__main__":
+    summary = ingest_knowledge_base()
+    print(
+        f"Knowledge base indexed: indexed_files={summary['indexed_files']}, "
+        f"skipped_unchanged={summary['skipped_unchanged_files']}, "
+        f"total_chunks={summary['total_chunks']}"
+    )

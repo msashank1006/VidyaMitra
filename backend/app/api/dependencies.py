@@ -10,6 +10,45 @@ from app.services.security import TokenValidationError, decode_access_token
 ACCESS_COOKIE_NAME = "vidyamitra_access"
 REFRESH_COOKIE_NAME = "vidyamitra_refresh"
 CSRF_COOKIE_NAME = "vidyamitra_csrf"
+_LOCAL_ADMIN_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def require_knowledge_admin(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Restrict knowledge base indexing to a trusted local administrative workflow."""
+    origin = request.headers.get("Origin")
+    if origin and origin not in settings.cors_origins_list:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Untrusted request origin.",
+        )
+
+    configured_token = settings.KNOWLEDGE_ADMIN_TOKEN.strip()
+    if not configured_token:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Knowledge base indexing is restricted to startup or CLI administration.",
+        )
+
+    if settings.KNOWLEDGE_INDEX_LOCAL_ONLY:
+        client_ip = get_client_ip(request, settings)
+        allowed_hosts = set(_LOCAL_ADMIN_HOSTS)
+        if settings.APP_ENV.lower() != "production":
+            allowed_hosts.add("testclient")
+        if client_ip not in allowed_hosts:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Knowledge base indexing is restricted to trusted local hosts.",
+            )
+
+    provided_token = request.headers.get("X-Knowledge-Admin-Token", "").strip()
+    if not provided_token or not hmac.compare_digest(configured_token, provided_token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrative authorization is required for knowledge indexing.",
+        )
 
 
 def get_client_ip(request: Request, settings: Settings) -> str:

@@ -268,10 +268,6 @@ export async function clearChatHistory() {
   return apiRequest('/assistant/history', { method: 'DELETE' });
 }
 
-export async function indexKnowledgeBase() {
-  return apiRequest('/knowledge/index', { method: 'POST', timeoutMs: 30000 });
-}
-
 export async function startInterview({ jobRole, interviewType, difficulty, numQuestions = 3 }) {
   return apiRequest('/interview/start', {
     method: 'POST',

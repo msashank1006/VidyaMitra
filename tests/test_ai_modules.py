@@ -12,6 +12,7 @@ from app.ai.groq_client import BaseAIClient, set_ai_client_override  # noqa: E40
 from app.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.rag.embeddings import BaseEmbeddingProvider, set_embedding_provider_override  # noqa: E402
+from app.rag.knowledge_rag import ingest_knowledge_base  # noqa: E402
 from app.services.sms_service import FakeSMSProvider, set_sms_provider_override  # noqa: E402
 
 
@@ -96,8 +97,9 @@ def test_assistant_interview_career_and_progress_end_to_end(isolated_ai_env):
     with TestClient(app) as client:
         csrf = _login(client, fake_sms, "e2e@example.com", "+919876543801")
 
-        # Phase 14: Knowledge index + RAG chat + history + clear
-        assert client.post("/api/knowledge/index", headers={"X-CSRF-Token": csrf}).status_code == 200
+        # Phase 14: Student cannot index via HTTP (403); startup/CLI ingestion populates RAG chat
+        assert client.post("/api/knowledge/index", headers={"X-CSRF-Token": csrf}).status_code == 403
+        ingest_knowledge_base()
         chat = client.post("/api/assistant/chat", headers={"X-CSRF-Token": csrf}, json={"message": "How should I format my resume?"})
         assert chat.status_code == 200
         assert len(chat.json()["assistant_message"]["citations"]) >= 1

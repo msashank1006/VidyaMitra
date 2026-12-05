@@ -18,6 +18,7 @@ from app.api.resumes import router as resumes_router
 from app.api.skills import router as skills_router
 from app.config import get_settings
 from app.database.migrations import initialize_database
+from app.rag.knowledge_rag import ingest_knowledge_base
 from app.schemas.health import RootResponse
 from app.utils.exceptions import register_exception_handlers
 from app.utils.logging_config import request_id_ctx, setup_logging
@@ -33,6 +34,10 @@ async def lifespan(app: FastAPI):
     get_settings().validate_security_config()
     schema_version = initialize_database()
     logger.info("SQLite database initialized (schema_version=%s)", schema_version)
+    current_settings = get_settings()
+    if current_settings.AUTO_INDEX_KNOWLEDGE_ON_STARTUP:
+        summary = ingest_knowledge_base(settings=current_settings)
+        logger.info("Knowledge base startup ingestion complete: %s", summary)
     yield
 
 
