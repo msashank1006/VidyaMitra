@@ -1,0 +1,1 @@
+"""VidyaMitra FastAPI backend package."""
