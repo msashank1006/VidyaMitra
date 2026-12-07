@@ -277,4 +277,249 @@ describe('VidyaMitra Frontend Authentication', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
   });
+
+  it('integrates MSG91 OTP Widget sendOtp, SMS-only retryOtp, and verifyOtp with backend token verification', async () => {
+    const user = userEvent.setup();
+    const sendOtpSpy = vi.fn((identifier, onSuccess) => {
+      onSuccess({ type: 'success', reqId: 'msg91-req-1' });
+    });
+    const retryOtpSpy = vi.fn((channel, onSuccess) => {
+      onSuccess({ type: 'success', reqId: 'msg91-req-2' });
+    });
+    const verifyOtpSpy = vi.fn((otp, onSuccess) => {
+      onSuccess({ type: 'success', message: 'jwt.widget.access.token.123456' });
+    });
+
+    window.sendOtp = sendOtpSpy;
+    window.retryOtp = retryOtpSpy;
+    window.verifyOtp = verifyOtpSpy;
+
+    const verifyPayloads = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      if (path === '/api/auth/csrf') {
+        return { ok: true, status: 200, json: async () => ({ csrf_token: 'csrf123' }) };
+      }
+      if (path === '/api/auth/me' || path === '/api/auth/refresh') {
+        return { ok: false, status: 401, json: async () => ({ detail: 'Unauthenticated' }) };
+      }
+      if (path === '/api/auth/otp-config') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            otp_mode: 'msg91_widget',
+            widget_id: 'widget_123',
+            widget_token_auth: 'token_auth_456',
+          }),
+        };
+      }
+      if (path === '/api/auth/register') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            message: 'Created',
+            challenge_id: 'chal-widget-123456',
+            expires_in_seconds: 300,
+            resend_cooldown_seconds: 0,
+            masked_mobile: '+91******3210',
+            otp_mode: 'msg91_widget',
+          }),
+        };
+      }
+      if (path === '/api/auth/send-otp') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: 'Dispatched',
+            challenge_id: 'chal-widget-654321',
+            expires_in_seconds: 300,
+            resend_cooldown_seconds: 60,
+            otp_mode: 'msg91_widget',
+          }),
+        };
+      }
+      if (path === '/api/auth/verify-otp') {
+        verifyPayloads.push(JSON.parse(options.body));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: 'Mobile number verified. Your account is now active.',
+            verified: true,
+            purpose: 'registration',
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 'healthy', app_name: 'VidyaMitra', version: '0.1.0' }) };
+    });
+
+    try {
+      renderAppAt(['/register']);
+
+      await user.type(screen.getByLabelText(/full name/i), 'Widget Student');
+      await user.type(screen.getByLabelText(/email address/i), 'widget@example.com');
+      await user.type(screen.getByLabelText(/mobile number/i), '9876543210');
+      await user.type(screen.getByLabelText(/password \(12\+ chars\)/i), 'StrongPassword!2026');
+      await user.type(screen.getByLabelText(/confirm password/i), 'StrongPassword!2026');
+      await user.click(screen.getByRole('button', { name: /register & send otp/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /mobile sms otp verification/i })).toBeInTheDocument();
+      });
+      expect(sendOtpSpy).toHaveBeenCalledWith('919876543210', expect.any(Function), expect.any(Function));
+
+      // Resend triggers SMS-only channel '11'
+      await user.click(screen.getByRole('button', { name: /^resend otp$/i }));
+      await waitFor(() => {
+        expect(retryOtpSpy).toHaveBeenCalledWith('11', expect.any(Function), expect.any(Function), 'msg91-req-1');
+      });
+
+      // Verify OTP sends MSG91 access token to backend instead of trusting widget alone
+      await user.type(screen.getByLabelText(/6-digit otp/i), '654321');
+      await user.click(screen.getByRole('button', { name: /verify otp/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+      });
+      expect(verifyOtpSpy).toHaveBeenCalledWith('654321', expect.any(Function), expect.any(Function), 'msg91-req-2');
+      expect(verifyPayloads).toEqual([
+        {
+          challenge_id: 'chal-widget-654321',
+          purpose: 'registration',
+          msg91_access_token: 'jwt.widget.access.token.123456',
+        },
+      ]);
+    } finally {
+      delete window.sendOtp;
+      delete window.retryOtp;
+      delete window.verifyOtp;
+    }
+  });
+
+  it('initializes visible CAPTCHA container with captchaRenderId and reports failed SDK dispatch without false cooldown', async () => {
+    const user = userEvent.setup();
+    let captchaVerified = false;
+    let failNextSendOtp = true;
+    const initConfigs = [];
+    const apiCalls = [];
+
+    window.initSendOTP = vi.fn((cfg) => {
+      initConfigs.push(cfg);
+      window.getWidgetData = () => ({ captcha_type: 1 });
+      window.isCaptchaVerified = () => captchaVerified;
+      window.sendOtp = vi.fn((identifier, onSuccess, onFailure) => {
+        if (failNextSendOtp) {
+          onFailure({ message: 'CAPTCHA verification timed out' });
+        } else {
+          onSuccess({ type: 'success', reqId: 'req-after-captcha' });
+        }
+      });
+      window.retryOtp = vi.fn();
+      window.verifyOtp = vi.fn();
+      return 'inst-1';
+    });
+    window.destroyOTPWidget = vi.fn();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      apiCalls.push(path);
+      if (path === '/api/auth/csrf') {
+        return { ok: true, status: 200, json: async () => ({ csrf_token: 'csrf123' }) };
+      }
+      if (path === '/api/auth/me' || path === '/api/auth/refresh') {
+        return { ok: false, status: 401, json: async () => ({ detail: 'Unauthenticated' }) };
+      }
+      if (path === '/api/auth/otp-config') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            otp_mode: 'msg91_widget',
+            widget_id: 'widget_captcha_1',
+            widget_token_auth: 'token_captcha_2',
+          }),
+        };
+      }
+      if (path === '/api/auth/register') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            message: 'Created',
+            challenge_id: 'chal-cap-1234567',
+            expires_in_seconds: 300,
+            resend_cooldown_seconds: 60,
+            masked_mobile: '+91******3210',
+            otp_mode: 'msg91_widget',
+          }),
+        };
+      }
+      if (path === '/api/auth/otp-dispatched') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: 'Confirmed',
+            challenge_id: 'chal-cap-1234567',
+            expires_in_seconds: 300,
+            resend_cooldown_seconds: 60,
+          }),
+        };
+      }
+      if (path === '/api/auth/otp-dispatch-failed') {
+        return { ok: true, status: 200, json: async () => ({ message: 'Recorded' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 'healthy', app_name: 'VidyaMitra', version: '0.1.0' }) };
+    });
+
+    try {
+      renderAppAt(['/register']);
+
+      await waitFor(() => {
+        expect(initConfigs.length).toBeGreaterThan(0);
+      });
+      expect(initConfigs[0].exposeMethods).toBe(true);
+      expect(initConfigs[0].captchaRenderId).toBe('msg91-register-captcha');
+      expect(document.getElementById('msg91-register-captcha')).not.toBeNull();
+
+      await user.type(screen.getByLabelText(/full name/i), 'Captcha User');
+      await user.type(screen.getByLabelText(/email address/i), 'cap@example.com');
+      await user.type(screen.getByLabelText(/mobile number/i), '9876543210');
+      await user.type(screen.getByLabelText(/password \(12\+ chars\)/i), 'StrongPassword!2026');
+      await user.type(screen.getByLabelText(/confirm password/i), 'StrongPassword!2026');
+
+      // Submit before CAPTCHA solved -> blocked locally without calling /register
+      await user.click(screen.getByRole('button', { name: /register & send otp/i }));
+      expect(screen.getByRole('alert')).toHaveTextContent(/complete the captcha verification/i);
+      expect(apiCalls).not.toContain('/api/auth/register');
+
+      // Solve CAPTCHA, but SDK sendOtp fails -> reports /api/auth/otp-dispatch-failed
+      captchaVerified = true;
+      await user.click(screen.getByRole('button', { name: /register & send otp/i }));
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(/captcha verification timed out/i);
+      });
+      expect(apiCalls).toContain('/api/auth/otp-dispatch-failed');
+
+      // Retry succeeds -> confirms dispatch and shows disabled 60s resend countdown
+      failNextSendOtp = false;
+      await user.click(screen.getByRole('button', { name: /register & send otp/i }));
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /mobile sms otp verification/i })).toBeInTheDocument();
+      });
+      expect(apiCalls).toContain('/api/auth/otp-dispatched');
+      expect(screen.getByRole('button', { name: /resend otp \(60s\)/i })).toBeDisabled();
+    } finally {
+      delete window.initSendOTP;
+      delete window.destroyOTPWidget;
+      delete window.getWidgetData;
+      delete window.isCaptchaVerified;
+      delete window.sendOtp;
+      delete window.retryOtp;
+      delete window.verifyOtp;
+    }
+  });
 });

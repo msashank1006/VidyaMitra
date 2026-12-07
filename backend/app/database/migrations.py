@@ -178,11 +178,31 @@ def _migration_v4_extended_student_profile(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE student_profiles ADD COLUMN {col_name} {col_def};")
 
 
+def _migration_v5_consumed_widget_tokens(conn: sqlite3.Connection) -> None:
+    """Create replay-prevention table for consumed MSG91 OTP Widget access tokens."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS consumed_widget_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            token_hash TEXT NOT NULL UNIQUE,
+            challenge_id TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            mobile_number TEXT NOT NULL,
+            consumed_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_consumed_widget_challenge ON consumed_widget_tokens (challenge_id);"
+    )
+
+
 MIGRATIONS: Tuple[Tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "initial_vidyamitra_schema", _migration_v1_initial_schema),
     (2, "enforce_ownership_and_json_constraints", _migration_v2_ownership_and_json_constraints),
     (3, "auth_sessions_reset_and_rate_limits", _migration_v3_auth_and_sessions),
     (4, "extended_student_profile_fields", _migration_v4_extended_student_profile),
+    (5, "consumed_widget_tokens_replay_guard", _migration_v5_consumed_widget_tokens),
 )
 
 

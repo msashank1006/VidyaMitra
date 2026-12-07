@@ -382,8 +382,13 @@ def test_production_rejects_weak_secrets_and_test_sms():
         prod_bad.validate_security_config()
 
 
-def test_dev_outbox_records_expires_and_blocked_in_production(tmp_path):
+def test_dev_outbox_records_expires_and_blocked_in_production(tmp_path, monkeypatch):
     from app.services.sms_service import LocalTestSMSProvider, SMSProviderError, read_dev_outbox
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("SMS_PROVIDER", "test_local")
+    monkeypatch.setenv("DEV_SMS_OUTBOX_ENABLED", "True")
+    get_settings.cache_clear()
 
     outbox_file = tmp_path / ".dev_otp_outbox.json"
     dev_settings = Settings(
@@ -488,3 +493,487 @@ def test_login_rate_limit_otp_reuse_resend_limit_concurrent_and_untrusted_origin
     # Subsequent reuse of c4 also rejected
     with pytest.raises(OTPVerificationError):
         verify_and_consume_otp(c4, "registration", otp4, "secret_key_1234567890", now=t0 + timedelta(seconds=186), db_path=db_file)
+
+
+def test_msg91_provider_configuration_and_send_otp():
+    import httpx
+    from app.services.sms_service import (
+        Msg91SMSProvider,
+        SMSProviderError,
+        get_sms_provider,
+    )
+
+    set_sms_provider_override(None)
+
+    # Missing or placeholder credentials rejected
+    missing_cfg = Settings(
+        APP_ENV="development",
+        SMS_PROVIDER="msg91",
+        MSG91_AUTH_KEY="your_msg91_auth_key",
+        MSG91_TEMPLATE_ID="",
+    )
+    with pytest.raises(SMSProviderError):
+        get_sms_provider(missing_cfg)
+
+    # Production config rejects missing MSG91 credentials and accepts valid ones
+    prod_missing_msg91 = Settings(
+        APP_ENV="production",
+        JWT_SECRET_KEY="A" * 40,
+        OTP_HMAC_SECRET="B" * 40,
+        CSRF_SECRET="C" * 40,
+        COOKIE_SECURE=True,
+        SMS_PROVIDER="msg91",
+        DEV_SMS_OUTBOX_ENABLED=False,
+        MSG91_AUTH_KEY="",
+        MSG91_TEMPLATE_ID="",
+    )
+    with pytest.raises(ValueError):
+        prod_missing_msg91.validate_security_config()
+
+    prod_valid_msg91 = Settings(
+        APP_ENV="production",
+        JWT_SECRET_KEY="A" * 40,
+        OTP_HMAC_SECRET="B" * 40,
+        CSRF_SECRET="C" * 40,
+        COOKIE_SECURE=True,
+        SMS_PROVIDER="msg91",
+        DEV_SMS_OUTBOX_ENABLED=False,
+        MSG91_AUTH_KEY="live_auth_key_value",
+        MSG91_TEMPLATE_ID="tmpl_123456",
+    )
+    prod_valid_msg91.validate_security_config()
+    resolved = get_sms_provider(prod_valid_msg91)
+    assert isinstance(resolved, Msg91SMSProvider)
+
+    # Successful MSG91 request preserves leading-zero OTP and strips '+' from mobile
+    captured = {}
+
+    def _success_handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["authkey"] = request.headers.get("authkey")
+        captured["params"] = dict(request.url.params)
+        return httpx.Response(
+            200,
+            json={"type": "success", "request_id": "req-msg91-98765"},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(_success_handler))
+    provider = Msg91SMSProvider(
+        auth_key="auth_key_test_123",
+        template_id="tmpl_otp_456",
+        timeout_seconds=5.0,
+        otp_expiry_minutes=5,
+        client=client,
+    )
+    res = provider.send_otp(
+        mobile_e164="+919876543210",
+        message="Your VidyaMitra verification code is 042198. Valid for 5 minutes.",
+        purpose="registration",
+        idempotency_key="chal-abc",
+        otp="042198",
+    )
+    assert res.status == "submitted"
+    assert res.provider == "msg91"
+    assert res.provider_message_id == "req-msg91-98765"
+    assert captured["method"] == "POST"
+    assert captured["authkey"] == "auth_key_test_123"
+    assert captured["params"]["template_id"] == "tmpl_otp_456"
+    assert captured["params"]["mobile"] == "919876543210"
+    assert captured["params"]["otp"] == "042198"
+    assert captured["params"]["otp_length"] == "6"
+    assert captured["params"]["otp_expiry"] == "5"
+
+    # MSG91 type=error even with HTTP 200 raises SMSProviderError
+    err_client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"type": "error", "message": "Invalid template"})
+        )
+    )
+    err_provider = Msg91SMSProvider(
+        auth_key="auth_key_test_123",
+        template_id="tmpl_otp_456",
+        client=err_client,
+    )
+    with pytest.raises(SMSProviderError):
+        err_provider.send_otp("+919876543210", "Code is 123456", "registration", "chal-err", otp="123456")
+
+    # HTTP 500 or network error raises SMSProviderError
+    http_500_client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(500, json={"message": "Server error"}))
+    )
+    http_500_provider = Msg91SMSProvider(
+        auth_key="auth_key_test_123",
+        template_id="tmpl_otp_456",
+        client=http_500_client,
+    )
+    with pytest.raises(SMSProviderError):
+        http_500_provider.send_otp("+919876543210", "Code is 123456", "registration", "chal-500", otp="123456")
+
+    def _timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Timed out", request=request)
+
+    timeout_client = httpx.Client(transport=httpx.MockTransport(_timeout_handler))
+    timeout_provider = Msg91SMSProvider(
+        auth_key="auth_key_test_123",
+        template_id="tmpl_otp_456",
+        client=timeout_client,
+    )
+    with pytest.raises(SMSProviderError):
+        timeout_provider.send_otp("+919876543210", "Code is 123456", "registration", "chal-to", otp="123456")
+
+
+def test_msg91_widget_verifier_and_security_controls(tmp_path, monkeypatch):
+    import httpx
+    from app.database.auth_repository import verify_and_consume_widget_challenge
+    from app.database.migrations import initialize_database
+    from app.database.auth_repository import create_or_update_pending_user
+    from app.services.security import hash_opaque_token
+    from app.services.sms_service import (
+        Msg91WidgetVerifier,
+        SMSProviderError,
+        WidgetTokenRejectedError,
+        set_widget_verifier_override,
+    )
+
+    # 1. Production security config enforces widget credentials without exposing AuthKey
+    prod_missing_widget = Settings(
+        APP_ENV="production",
+        JWT_SECRET_KEY="A" * 40,
+        OTP_HMAC_SECRET="B" * 40,
+        CSRF_SECRET="C" * 40,
+        COOKIE_SECURE=True,
+        SMS_PROVIDER="msg91_widget",
+        DEV_SMS_OUTBOX_ENABLED=False,
+        MSG91_AUTH_KEY="live_auth_key",
+        MSG91_WIDGET_ID="",
+        MSG91_WIDGET_TOKEN_AUTH="",
+    )
+    with pytest.raises(ValueError):
+        prod_missing_widget.validate_security_config()
+
+    prod_valid_widget = Settings(
+        APP_ENV="production",
+        JWT_SECRET_KEY="A" * 40,
+        OTP_HMAC_SECRET="B" * 40,
+        CSRF_SECRET="C" * 40,
+        COOKIE_SECURE=True,
+        SMS_PROVIDER="msg91_widget",
+        DEV_SMS_OUTBOX_ENABLED=False,
+        MSG91_AUTH_KEY="private_server_auth_key_secret",
+        MSG91_WIDGET_ID="widget_public_123",
+        MSG91_WIDGET_TOKEN_AUTH="widget_token_public_456",
+    )
+    prod_valid_widget.validate_security_config()
+
+    # 2. Msg91WidgetVerifier verifies access-token via POST and normalizes mobile
+    captured = {}
+
+    def _widget_ok(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["authkey"] = request.headers.get("authkey")
+        captured["body"] = request.content.decode("utf-8")
+        return httpx.Response(200, json={"type": "success", "message": "919876543210"})
+
+    verifier_ok = Msg91WidgetVerifier(
+        auth_key="private_server_auth_key_secret",
+        client=httpx.Client(transport=httpx.MockTransport(_widget_ok)),
+    )
+    assert verifier_ok.verify_access_token("jwt.widget.token.valid_123456") == "+919876543210"
+    assert captured["authkey"] == "private_server_auth_key_secret"
+    assert '"access-token"' in captured["body"]
+
+    # Invalid/rejected token -> WidgetTokenRejectedError
+    verifier_bad = Msg91WidgetVerifier(
+        auth_key="private_server_auth_key_secret",
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json={"type": "error", "message": "Invalid token"})
+            )
+        ),
+    )
+    with pytest.raises(WidgetTokenRejectedError):
+        verifier_bad.verify_access_token("jwt.widget.token.invalid_123")
+
+    # Gateway 500 or timeout -> SMSProviderError (503 path, not counted as user mistake)
+    verifier_down = Msg91WidgetVerifier(
+        auth_key="private_server_auth_key_secret",
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda req: httpx.Response(503, json={"message": "Down"}))
+        ),
+    )
+    with pytest.raises(SMSProviderError):
+        verifier_down.verify_access_token("jwt.widget.token.valid_123456")
+
+    # 3. End-to-end API flow in msg91_widget mode: otp-config, mismatch, invalid token, provider error, replay, expiry, and happy paths
+    db_file = tmp_path / "test_widget_flow.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("SMS_PROVIDER", "msg91_widget")
+    monkeypatch.setenv("DEV_SMS_OUTBOX_ENABLED", "False")
+    monkeypatch.setenv("MSG91_AUTH_KEY", "private_server_auth_key_secret")
+    monkeypatch.setenv("MSG91_WIDGET_ID", "widget_public_123")
+    monkeypatch.setenv("MSG91_WIDGET_TOKEN_AUTH", "widget_token_public_456")
+    get_settings.cache_clear()
+    set_sms_provider_override(None)
+
+    class _StubWidgetVerifier:
+        def __init__(self) -> None:
+            self.token_to_mobile: dict[str, str] = {}
+            self.fail_503 = False
+
+        def verify_access_token(self, access_token: str) -> str:
+            if self.fail_503:
+                raise SMSProviderError("MSG91 unreachable")
+            if access_token not in self.token_to_mobile:
+                raise WidgetTokenRejectedError("Invalid token")
+            return self.token_to_mobile[access_token]
+
+    stub = _StubWidgetVerifier()
+    set_widget_verifier_override(stub)
+    try:
+        with TestClient(app) as client:
+            # /otp-config exposes only client-safe widget config, never MSG91_AUTH_KEY
+            cfg_resp = client.get("/api/auth/otp-config")
+            assert cfg_resp.status_code == 200
+            assert cfg_resp.json() == {
+                "otp_mode": "msg91_widget",
+                "widget_id": "widget_public_123",
+                "widget_token_auth": "widget_token_public_456",
+            }
+            assert "private_server_auth_key_secret" not in cfg_resp.text
+
+            # Register creates pending user and challenge without dispatching legacy SMS
+            reg = client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Widget Student",
+                    "email": "widget@example.com",
+                    "mobile_number": "+919876543299",
+                    "password": "StrongPassword!2026",
+                },
+            )
+            assert reg.status_code == 201, reg.text
+            assert reg.json()["otp_mode"] == "msg91_widget"
+            chal_id = reg.json()["challenge_id"]
+
+            # Raw 6-digit OTP without msg91_access_token must be rejected in msg91_widget mode
+            raw_attempt = client.post(
+                "/api/auth/verify-otp",
+                json={"challenge_id": chal_id, "otp": "123456", "purpose": "registration"},
+            )
+            assert raw_attempt.status_code == 400
+
+            # Provider failure returns 503 without consuming challenge
+            stub.fail_503 = True
+            down_resp = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": chal_id,
+                    "msg91_access_token": "tok_provider_down_1234567890",
+                    "purpose": "registration",
+                },
+            )
+            assert down_resp.status_code == 503
+            stub.fail_503 = False
+
+            # Mismatched phone number rejected and account remains pending
+            stub.token_to_mobile["tok_other_phone_1234567890"] = "+919876540000"
+            mismatch_resp = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": chal_id,
+                    "msg91_access_token": "tok_other_phone_1234567890",
+                    "purpose": "registration",
+                },
+            )
+            assert mismatch_resp.status_code == 400
+            assert "does not match" in mismatch_resp.text.lower()
+
+            # Invalid token rejected with 400
+            bad_tok = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": chal_id,
+                    "msg91_access_token": "tok_invalid_forged_1234567890",
+                    "purpose": "registration",
+                },
+            )
+            assert bad_tok.status_code == 400
+
+            # Valid token matching registered mobile activates account
+            valid_reg_token = "tok_valid_reg_user_1234567890"
+            stub.token_to_mobile[valid_reg_token] = "+919876543299"
+            ok_ver = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": chal_id,
+                    "msg91_access_token": valid_reg_token,
+                    "purpose": "registration",
+                },
+            )
+            assert ok_ver.status_code == 200, ok_ver.text
+            assert ok_ver.json()["verified"] is True
+
+            # Login now succeeds
+            login_resp = client.post(
+                "/api/auth/login",
+                json={"email": "widget@example.com", "password": "StrongPassword!2026"},
+            )
+            assert login_resp.status_code == 200
+
+            # Forgot password requires matching mobile in msg91_widget mode (mismatch -> generic no challenge_id)
+            fg_mismatch = client.post(
+                "/api/auth/forgot-password",
+                json={"email": "widget@example.com", "mobile_number": "+919876540000"},
+            )
+            assert fg_mismatch.status_code == 200
+            assert fg_mismatch.json()["challenge_id"] is None
+
+            # Forgot password with matching mobile creates password_reset challenge
+            fg_ok = client.post(
+                "/api/auth/forgot-password",
+                json={"email": "widget@example.com", "mobile_number": "+919876543299"},
+            )
+            assert fg_ok.status_code == 200
+            reset_chal = fg_ok.json()["challenge_id"]
+            assert reset_chal is not None
+
+            # Replay attack: reusing registration token on password_reset challenge is rejected!
+            replay_resp = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": reset_chal,
+                    "msg91_access_token": valid_reg_token,
+                    "purpose": "password_reset",
+                },
+            )
+            assert replay_resp.status_code == 400
+            assert "already been used" in replay_resp.text.lower()
+
+            # Fresh token completes password_reset verification and allows password reset
+            valid_reset_token = "tok_valid_reset_user_1234567890"
+            stub.token_to_mobile[valid_reset_token] = "+919876543299"
+            ver_reset = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": reset_chal,
+                    "msg91_access_token": valid_reset_token,
+                    "purpose": "password_reset",
+                },
+            )
+            assert ver_reset.status_code == 200
+            reset_tok = ver_reset.json()["reset_token"]
+            assert reset_tok
+
+            rp = client.post(
+                "/api/auth/reset-password",
+                json={"reset_token": reset_tok, "new_password": "BrandNewWidgetPass!2026"},
+            )
+            assert rp.status_code == 200
+
+        # 4. Expired widget challenge rejected atomically
+        exp_db = str(tmp_path / "expired_widget.db")
+        initialize_database(exp_db)
+        uid = create_or_update_pending_user(
+            "Expired Widget",
+            "expw@example.com",
+            "+919876543288",
+            hash_password("StrongPassword!2026"),
+            db_path=exp_db,
+        )
+        t0 = datetime(2026, 12, 7, 10, 0, 0, tzinfo=timezone.utc)
+        c_exp, _, _, _ = create_otp_challenge(
+            uid, "+919876543288", "registration", "secret_key_1234567890", now=t0, db_path=exp_db
+        )
+        with pytest.raises(OTPVerificationError):
+            verify_and_consume_widget_challenge(
+                challenge_id=c_exp,
+                purpose="registration",
+                token_hash=hash_opaque_token("tok_expired_1234567890"),
+                verified_mobile_e164="+919876543288",
+                now=t0 + timedelta(minutes=6),
+                db_path=exp_db,
+            )
+    finally:
+        set_widget_verifier_override(None)
+        get_settings.cache_clear()
+
+
+def test_widget_failed_dispatch_does_not_trigger_cooldown_and_confirmed_dispatch_enforces_it(
+    tmp_path, monkeypatch
+):
+    from app.services.sms_service import set_widget_verifier_override
+
+    db_file = tmp_path / "test_widget_cooldown.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("SMS_PROVIDER", "msg91_widget")
+    monkeypatch.setenv("DEV_SMS_OUTBOX_ENABLED", "False")
+    monkeypatch.setenv("MSG91_AUTH_KEY", "private_server_auth_key_secret")
+    monkeypatch.setenv("MSG91_WIDGET_ID", "widget_public_123")
+    monkeypatch.setenv("MSG91_WIDGET_TOKEN_AUTH", "widget_token_public_456")
+    get_settings.cache_clear()
+    set_sms_provider_override(None)
+
+    class _NoopVerifier:
+        def verify_access_token(self, access_token: str) -> str:
+            return "+919876543277"
+
+    set_widget_verifier_override(_NoopVerifier())
+    try:
+        with TestClient(app) as client:
+            # First attempt creates challenge, then SDK fails -> /otp-dispatch-failed
+            r1 = client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Retry User",
+                    "email": "retry@example.com",
+                    "mobile_number": "+919876543277",
+                    "password": "StrongPassword!2026",
+                },
+            )
+            assert r1.status_code == 201
+            c1 = r1.json()["challenge_id"]
+
+            fail_resp = client.post(
+                "/api/auth/otp-dispatch-failed",
+                json={"challenge_id": c1, "purpose": "registration"},
+            )
+            assert fail_resp.status_code == 200
+
+            # Immediate retry must succeed (no bogus 60s cooldown for failed dispatch)
+            r2 = client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Retry User",
+                    "email": "retry@example.com",
+                    "mobile_number": "+919876543277",
+                    "password": "StrongPassword!2026",
+                },
+            )
+            assert r2.status_code == 201
+            c2 = r2.json()["challenge_id"]
+
+            # Confirm dispatch -> activates cooldown
+            ok_disp = client.post(
+                "/api/auth/otp-dispatched",
+                json={"challenge_id": c2, "purpose": "registration", "widget_req_id": "req-1"},
+            )
+            assert ok_disp.status_code == 200
+            assert ok_disp.json()["resend_cooldown_seconds"] == 60
+
+            # Once confirmed, /otp-dispatch-failed cannot downgrade it to bypass cooldown
+            downgrade = client.post(
+                "/api/auth/otp-dispatch-failed",
+                json={"challenge_id": c2, "purpose": "registration"},
+            )
+            assert downgrade.status_code == 200
+
+            # Subsequent send-otp within cooldown is blocked with 429
+            blocked = client.post(
+                "/api/auth/send-otp",
+                json={"challenge_id": c2, "purpose": "registration"},
+            )
+            assert blocked.status_code == 429
+    finally:
+        set_widget_verifier_override(None)
+        get_settings.cache_clear()

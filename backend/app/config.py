@@ -60,6 +60,13 @@ class Settings(BaseSettings):
     SMS_PROVIDER: str = "test_local"
     SMS_TIMEOUT_SECONDS: float = 5.0
     DEV_SMS_OUTBOX_ENABLED: bool = True
+    MSG91_AUTH_KEY: str = ""
+    MSG91_TEMPLATE_ID: str = ""
+    MSG91_SENDER_ID: str = ""
+    MSG91_OTP_API_URL: str = "https://control.msg91.com/api/v5/otp"
+    MSG91_WIDGET_ID: str = ""
+    MSG91_WIDGET_TOKEN_AUTH: str = ""
+    MSG91_WIDGET_VERIFY_URL: str = "https://control.msg91.com/api/v5/widget/verifyAccessToken"
 
     # Cookie & CSRF Configuration
     COOKIE_SECURE: bool = False
@@ -143,8 +150,32 @@ class Settings(BaseSettings):
                 raise ValueError("OTP_HMAC_SECRET must be distinct from JWT_SECRET_KEY.")
             if not self.COOKIE_SECURE:
                 raise ValueError("COOKIE_SECURE must be True in production.")
-            if self.SMS_PROVIDER in ("test_local", "fake") or self.DEV_SMS_OUTBOX_ENABLED:
+            provider_mode = self.SMS_PROVIDER.strip().lower()
+            if provider_mode in ("test_local", "fake") or self.DEV_SMS_OUTBOX_ENABLED:
                 raise ValueError("Test-only SMS settings cannot be enabled in production.")
+            if provider_mode == "msg91":
+                required_fields = (
+                    ("MSG91_AUTH_KEY", self.MSG91_AUTH_KEY),
+                    ("MSG91_TEMPLATE_ID", self.MSG91_TEMPLATE_ID),
+                )
+            elif provider_mode == "msg91_widget":
+                required_fields = (
+                    ("MSG91_AUTH_KEY", self.MSG91_AUTH_KEY),
+                    ("MSG91_WIDGET_ID", self.MSG91_WIDGET_ID),
+                    ("MSG91_WIDGET_TOKEN_AUTH", self.MSG91_WIDGET_TOKEN_AUTH),
+                )
+            else:
+                required_fields = ()
+            for name, val in required_fields:
+                cleaned = val.strip()
+                if (
+                    not cleaned
+                    or cleaned.lower().startswith("your_")
+                    or "replace_with" in cleaned.lower()
+                ):
+                    raise ValueError(
+                        f"{name} must be configured when SMS_PROVIDER={provider_mode} in production."
+                    )
             if "*" in self.cors_origins_list:
                 raise ValueError("Wildcard CORS origins are forbidden with credentials.")
             admin_token = self.KNOWLEDGE_ADMIN_TOKEN.strip()

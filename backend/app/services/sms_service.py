@@ -3,13 +3,17 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 from pathlib import Path
+import re
 from typing import Dict, List, Literal, Optional
+import httpx
 
 from app.config import BACKEND_ROOT, Settings, get_settings
+from app.services.security import AuthValidationError, normalize_mobile_e164
 
 logger = logging.getLogger("vidyamitra.sms")
 
 DEV_OUTBOX_FILE = BACKEND_ROOT / ".dev_otp_outbox.json"
+MSG91_WIDGET_VERIFY_DEFAULT_URL = "https://control.msg91.com/api/v5/widget/verifyAccessToken"
 
 DeliveryStatus = Literal[
     "accepted",
@@ -34,6 +38,10 @@ class SMSProviderError(Exception):
     """Raised when an SMS provider fails or rejects a request."""
 
 
+class WidgetTokenRejectedError(SMSProviderError):
+    """Raised when MSG91 rejects a widget verification access token as invalid or expired."""
+
+
 class SMSProvider:
     """Provider-independent interface for OTP SMS delivery."""
 
@@ -45,6 +53,7 @@ class SMSProvider:
         message: str,
         purpose: str,
         idempotency_key: str,
+        otp: Optional[str] = None,
     ) -> SMSDeliveryResult:
         raise NotImplementedError
 
@@ -64,6 +73,7 @@ class FakeSMSProvider(SMSProvider):
         message: str,
         purpose: str,
         idempotency_key: str,
+        otp: Optional[str] = None,
     ) -> SMSDeliveryResult:
         if self.fail_next:
             self.fail_next = False
@@ -144,6 +154,7 @@ class LocalTestSMSProvider(SMSProvider):
         message: str,
         purpose: str,
         idempotency_key: str,
+        otp: Optional[str] = None,
     ) -> SMSDeliveryResult:
         cfg = get_settings()
         if (
@@ -187,8 +198,237 @@ class LocalTestSMSProvider(SMSProvider):
         )
 
 
+def _is_placeholder_value(value: str) -> bool:
+    cleaned = value.strip()
+    if not cleaned:
+        return True
+    lowered = cleaned.lower()
+    return lowered.startswith("your_") or "replace_with" in lowered
+
+
+def is_valid_config_value(value: str) -> bool:
+    """Return True when a credential or config value is non-empty and not a placeholder."""
+    return not _is_placeholder_value(value)
+
+
+class Msg91SMSProvider(SMSProvider):
+    """Live SMS OTP delivery provider using the MSG91 v5 SendOTP API."""
+
+    name = "msg91"
+
+    def __init__(
+        self,
+        auth_key: str,
+        template_id: str,
+        sender_id: str = "",
+        timeout_seconds: float = 5.0,
+        otp_expiry_minutes: int = 5,
+        api_url: str = "https://control.msg91.com/api/v5/otp",
+        client: Optional[httpx.Client] = None,
+    ) -> None:
+        if _is_placeholder_value(auth_key) or _is_placeholder_value(template_id):
+            raise SMSProviderError(
+                "MSG91 credentials are not configured. Set MSG91_AUTH_KEY and MSG91_TEMPLATE_ID."
+            )
+        cleaned_url = api_url.strip()
+        if not cleaned_url.startswith("https://"):
+            raise SMSProviderError("MSG91_OTP_API_URL must use HTTPS.")
+
+        self._auth_key = auth_key.strip()
+        self._template_id = template_id.strip()
+        self._sender_id = sender_id.strip()
+        self._timeout_seconds = max(float(timeout_seconds), 1.0)
+        self._otp_expiry_minutes = max(int(otp_expiry_minutes), 1)
+        self._api_url = cleaned_url
+        self._client = client
+
+    @staticmethod
+    def _resolve_otp(otp: Optional[str], message: str) -> str:
+        if otp is not None:
+            candidate = otp.strip()
+            if candidate.isdigit() and 4 <= len(candidate) <= 9:
+                return candidate
+            raise SMSProviderError("OTP must be a 4 to 9 digit numeric code for MSG91.")
+
+        match = re.search(r"\b(\d{6})\b", message)
+        if not match:
+            raise SMSProviderError("Unable to extract 6-digit OTP for MSG91 dispatch.")
+        return match.group(1)
+
+    @staticmethod
+    def _format_mobile(mobile_e164: str) -> str:
+        digits = mobile_e164.strip().lstrip("+")
+        if not digits.isdigit() or not (8 <= len(digits) <= 15):
+            raise SMSProviderError("Invalid recipient mobile number format for MSG91.")
+        return digits
+
+    def send_otp(
+        self,
+        mobile_e164: str,
+        message: str,
+        purpose: str,
+        idempotency_key: str,
+        otp: Optional[str] = None,
+    ) -> SMSDeliveryResult:
+        otp_code = self._resolve_otp(otp, message)
+        mobile_digits = self._format_mobile(mobile_e164)
+
+        params = {
+            "template_id": self._template_id,
+            "mobile": mobile_digits,
+            "otp": otp_code,
+            "otp_length": str(len(otp_code)),
+            "otp_expiry": str(self._otp_expiry_minutes),
+            "realTimeResponse": "1",
+        }
+        headers = {
+            "authkey": self._auth_key,
+            "content-type": "application/json",
+            "accept": "application/json",
+        }
+
+        try:
+            if self._client is not None:
+                response = self._client.post(
+                    self._api_url,
+                    params=params,
+                    headers=headers,
+                    json={},
+                )
+            else:
+                with httpx.Client(timeout=self._timeout_seconds) as client:
+                    response = client.post(
+                        self._api_url,
+                        params=params,
+                        headers=headers,
+                        json={},
+                    )
+        except httpx.HTTPError as exc:
+            logger.error(
+                "MSG91 transport failure purpose=%s error=%s",
+                purpose,
+                type(exc).__name__,
+            )
+            raise SMSProviderError("Failed to reach MSG91 SMS gateway.") from exc
+
+        try:
+            data = response.json()
+            if not isinstance(data, dict):
+                data = {}
+        except ValueError:
+            data = {}
+
+        if response.status_code >= 400:
+            err_msg = str(data.get("message") or response.reason_phrase or "HTTP error")
+            logger.error(
+                "MSG91 HTTP error status=%s purpose=%s message=%s",
+                response.status_code,
+                purpose,
+                err_msg,
+            )
+            raise SMSProviderError(f"MSG91 API returned HTTP {response.status_code}.")
+
+        if str(data.get("type", "")).lower() != "success":
+            err_msg = str(data.get("message") or "Unknown MSG91 rejection")
+            logger.error("MSG91 API rejected OTP purpose=%s message=%s", purpose, err_msg)
+            raise SMSProviderError("MSG91 rejected the OTP delivery request.")
+
+        request_id = str(data.get("request_id") or data.get("message") or idempotency_key)
+        logger.info("MSG91 OTP submitted purpose=%s request_id=%s", purpose, request_id)
+        return SMSDeliveryResult(
+            status="submitted",
+            provider=self.name,
+            provider_message_id=request_id,
+        )
+
+
 _local_test_provider = LocalTestSMSProvider()
 _override_provider: Optional[SMSProvider] = None
+_override_widget_verifier: Optional["Msg91WidgetVerifier"] = None
+
+
+def _normalize_verified_mobile(raw_identifier: str) -> str:
+    """Normalize MSG91 verified identifier (e.g. 919876543210 or +919876543210) to E.164."""
+    cleaned = raw_identifier.strip()
+    if not cleaned:
+        raise WidgetTokenRejectedError("MSG91 verification response did not include a mobile number.")
+    candidate = f"+{cleaned}" if cleaned.isdigit() and len(cleaned) > 10 else cleaned
+    try:
+        return normalize_mobile_e164(candidate)
+    except AuthValidationError as exc:
+        raise WidgetTokenRejectedError("MSG91 verified identifier is not a valid mobile number.") from exc
+
+
+class Msg91WidgetVerifier:
+    """Server-side verifier for MSG91 OTP Widget JWT access tokens."""
+
+    def __init__(
+        self,
+        auth_key: str,
+        verify_url: str = MSG91_WIDGET_VERIFY_DEFAULT_URL,
+        timeout_seconds: float = 5.0,
+        client: Optional[httpx.Client] = None,
+    ) -> None:
+        if _is_placeholder_value(auth_key):
+            raise SMSProviderError(
+                "MSG91_AUTH_KEY is not configured for OTP Widget verification."
+            )
+        cleaned_url = verify_url.strip() or MSG91_WIDGET_VERIFY_DEFAULT_URL
+        if not cleaned_url.startswith("https://"):
+            raise SMSProviderError("MSG91_WIDGET_VERIFY_URL must use HTTPS.")
+        self._auth_key = auth_key.strip()
+        self._verify_url = cleaned_url
+        self._timeout_seconds = max(float(timeout_seconds), 1.0)
+        self._client = client
+
+    def verify_access_token(self, access_token: str) -> str:
+        """Verify an OTP Widget access-token with MSG91 and return normalized E.164 mobile."""
+        token = access_token.strip()
+        if len(token) < 16:
+            raise WidgetTokenRejectedError("Invalid MSG91 verification token.")
+
+        headers = {
+            "authkey": self._auth_key,
+            "content-type": "application/json",
+            "accept": "application/json",
+        }
+        payload = {"access-token": token}
+
+        try:
+            if self._client is not None:
+                response = self._client.post(
+                    self._verify_url,
+                    headers=headers,
+                    json=payload,
+                )
+            else:
+                with httpx.Client(timeout=self._timeout_seconds) as client:
+                    response = client.post(
+                        self._verify_url,
+                        headers=headers,
+                        json=payload,
+                    )
+        except httpx.HTTPError as exc:
+            logger.error("MSG91 widget verifyAccessToken transport failure (%s)", type(exc).__name__)
+            raise SMSProviderError("Unable to reach MSG91 verification gateway.") from exc
+
+        try:
+            data = response.json()
+            if not isinstance(data, dict):
+                data = {}
+        except ValueError:
+            data = {}
+
+        if response.status_code >= 500:
+            logger.error("MSG91 widget verifyAccessToken server error status=%s", response.status_code)
+            raise SMSProviderError(f"MSG91 verification gateway returned HTTP {response.status_code}.")
+
+        if response.status_code >= 400 or str(data.get("type", "")).lower() != "success":
+            err_msg = str(data.get("message") or response.reason_phrase or "Token rejected")
+            logger.warning("MSG91 widget token rejected status=%s reason=%s", response.status_code, err_msg)
+            raise WidgetTokenRejectedError("Invalid or expired verification token.")
+
+        return _normalize_verified_mobile(str(data.get("message") or ""))
 
 
 def set_sms_provider_override(provider: Optional[SMSProvider]) -> None:
@@ -197,18 +437,52 @@ def set_sms_provider_override(provider: Optional[SMSProvider]) -> None:
     _override_provider = provider
 
 
+def has_sms_provider_override() -> bool:
+    """Return True when an automated test override SMS provider is active."""
+    return _override_provider is not None
+
+
+def set_widget_verifier_override(verifier: Optional[Msg91WidgetVerifier]) -> None:
+    """Allow automated tests to inject an isolated Msg91WidgetVerifier."""
+    global _override_widget_verifier
+    _override_widget_verifier = verifier
+
+
+def get_widget_verifier(settings: Optional[Settings] = None) -> Msg91WidgetVerifier:
+    """Resolve the active MSG91 OTP Widget server-side token verifier."""
+    if _override_widget_verifier is not None:
+        return _override_widget_verifier
+    cfg = settings or get_settings()
+    return Msg91WidgetVerifier(
+        auth_key=cfg.MSG91_AUTH_KEY,
+        verify_url=cfg.MSG91_WIDGET_VERIFY_URL,
+        timeout_seconds=cfg.SMS_TIMEOUT_SECONDS,
+    )
+
+
 def get_sms_provider(settings: Optional[Settings] = None) -> SMSProvider:
     """Resolve the active SMS provider while blocking test providers in production."""
     if _override_provider is not None:
         return _override_provider
 
     cfg = settings or get_settings()
-    if cfg.APP_ENV.lower() == "production" and cfg.SMS_PROVIDER in ("test_local", "fake"):
+    provider_name = cfg.SMS_PROVIDER.strip().lower()
+    if cfg.APP_ENV.lower() == "production" and provider_name in ("test_local", "fake"):
         raise SMSProviderError("Test SMS providers are forbidden in production.")
 
-    if cfg.SMS_PROVIDER == "test_local":
+    if provider_name == "test_local":
         return _local_test_provider
 
+    if provider_name == "msg91":
+        return Msg91SMSProvider(
+            auth_key=cfg.MSG91_AUTH_KEY,
+            template_id=cfg.MSG91_TEMPLATE_ID,
+            sender_id=cfg.MSG91_SENDER_ID,
+            timeout_seconds=cfg.SMS_TIMEOUT_SECONDS,
+            otp_expiry_minutes=cfg.OTP_EXPIRE_MINUTES,
+            api_url=cfg.MSG91_OTP_API_URL,
+        )
+
     raise SMSProviderError(
-        f"Live SMS provider '{cfg.SMS_PROVIDER}' is not yet activated. Configure credentials after provider approval."
+        f"Unsupported SMS provider '{cfg.SMS_PROVIDER}'. Supported providers: test_local, msg91."
     )

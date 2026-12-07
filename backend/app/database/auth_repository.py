@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import secrets
+import sqlite3
 from typing import Any, Dict, Optional, Tuple
 
 from app.database.connection import db_connection, db_transaction
@@ -218,10 +219,28 @@ def create_otp_challenge(
             """
             SELECT * FROM otp_verifications
             WHERE mobile_number = ? AND purpose = ?
+              AND delivery_status NOT IN ('widget_pending', 'failed')
             ORDER BY id DESC LIMIT 1;
             """,
             (mobile_e164, purpose),
         ).fetchone()
+
+        window_cutoff = current - timedelta(minutes=15)
+        unconfirmed_row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt FROM otp_verifications
+            WHERE mobile_number = ? AND purpose = ?
+              AND delivery_status IN ('widget_pending', 'failed')
+              AND created_at >= ?;
+            """,
+            (mobile_e164, purpose, window_cutoff.isoformat()),
+        ).fetchone()
+        unconfirmed_count = int(unconfirmed_row["cnt"]) if unconfirmed_row else 0
+        if unconfirmed_count >= 5:
+            raise RateLimitExceededError(
+                "Too many failed OTP dispatch attempts. Please try again after 15 minutes.",
+                retry_after_seconds=900,
+            )
 
         cumulative_resends = 0
         if latest is not None:
@@ -234,11 +253,12 @@ def create_otp_challenge(
                     retry_after_seconds=retry_after,
                 )
 
-            window_cutoff = current - timedelta(minutes=15)
             recent_row = conn.execute(
                 """
                 SELECT COUNT(*) AS cnt FROM otp_verifications
-                WHERE mobile_number = ? AND purpose = ? AND created_at >= ?;
+                WHERE mobile_number = ? AND purpose = ?
+                  AND delivery_status NOT IN ('widget_pending', 'failed')
+                  AND created_at >= ?;
                 """,
                 (mobile_e164, purpose, window_cutoff.isoformat()),
             ).fetchone()
@@ -296,6 +316,76 @@ def update_otp_delivery_status(
             "UPDATE otp_verifications SET delivery_status = ? WHERE challenge_id = ?;",
             (delivery_status, challenge_id),
         )
+
+
+def mark_widget_otp_dispatched(
+    challenge_id: str,
+    purpose: str,
+    cooldown_seconds: int = 60,
+    now: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Confirm widget SMS dispatch, recording last_sent_at for cooldown enforcement."""
+    current = _utc_now(now)
+    now_iso = current.isoformat()
+    with db_transaction(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM otp_verifications WHERE challenge_id = ?;",
+            (challenge_id,),
+        ).fetchone()
+        if row is None or row["purpose"] != purpose or row["is_consumed"] == 1:
+            raise OTPVerificationError("Invalid or expired verification challenge.")
+        expires_at = datetime.fromisoformat(row["expires_at"])
+        remaining_seconds = max(int((expires_at - current).total_seconds()), 0)
+        if remaining_seconds == 0:
+            conn.execute(
+                "UPDATE otp_verifications SET is_consumed = 1 WHERE id = ?;",
+                (row["id"],),
+            )
+            conn.commit()
+            raise OTPVerificationError("This OTP has expired. Please request a new code.")
+
+        if row["delivery_status"] == "submitted":
+            return {
+                "challenge_id": challenge_id,
+                "expires_in_seconds": remaining_seconds,
+                "resend_cooldown_seconds": cooldown_seconds,
+            }
+        if row["delivery_status"] != "widget_pending":
+            raise OTPVerificationError("Challenge is not awaiting OTP dispatch.")
+
+        conn.execute(
+            """
+            UPDATE otp_verifications
+            SET delivery_status = 'submitted', last_sent_at = ?
+            WHERE id = ? AND delivery_status = 'widget_pending';
+            """,
+            (now_iso, row["id"]),
+        )
+        return {
+            "challenge_id": challenge_id,
+            "expires_in_seconds": remaining_seconds,
+            "resend_cooldown_seconds": cooldown_seconds,
+        }
+
+
+def mark_widget_otp_dispatch_failed(
+    challenge_id: str,
+    purpose: str,
+    db_path: Optional[str] = None,
+) -> bool:
+    """Mark an unconfirmed widget challenge as failed so cooldown does not block retry."""
+    with db_transaction(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE otp_verifications
+            SET delivery_status = 'failed', is_consumed = 1
+            WHERE challenge_id = ? AND purpose = ?
+              AND is_consumed = 0 AND delivery_status = 'widget_pending';
+            """,
+            (challenge_id, purpose),
+        )
+        return cursor.rowcount == 1
 
 
 def get_otp_challenge_by_id(
@@ -388,41 +478,199 @@ def verify_and_consume_otp(
             raise OTPVerificationError("This OTP has already been consumed.")
 
         user_id = int(row["user_id"])
-        result: Dict[str, Any] = {"user_id": user_id, "purpose": purpose}
+        return _complete_otp_verification(
+            conn=conn,
+            user_id=user_id,
+            purpose=purpose,
+            now_iso=now_iso,
+            current=current,
+            reset_token_expire_minutes=reset_token_expire_minutes,
+        )
 
-        if purpose == "registration":
+
+def _complete_otp_verification(
+    conn: sqlite3.Connection,
+    user_id: int,
+    purpose: str,
+    now_iso: str,
+    current: datetime,
+    reset_token_expire_minutes: int,
+) -> Dict[str, Any]:
+    """Activate a verified student account or issue a single-use password reset token."""
+    result: Dict[str, Any] = {"user_id": user_id, "purpose": purpose}
+    if purpose == "registration":
+        conn.execute(
+            """
+            UPDATE users
+            SET is_mobile_verified = 1, account_status = 'active', updated_at = ?
+            WHERE id = ?;
+            """,
+            (now_iso, user_id),
+        )
+    elif purpose == "password_reset":
+        raw_reset_token = generate_opaque_token()
+        token_id = secrets.token_urlsafe(16)
+        reset_expires = (
+            current + timedelta(minutes=reset_token_expire_minutes)
+        ).isoformat()
+        conn.execute(
+            """
+            INSERT INTO password_reset_tokens (
+                token_id, user_id, token_hash, expires_at, is_consumed, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?);
+            """,
+            (
+                token_id,
+                user_id,
+                hash_opaque_token(raw_reset_token),
+                reset_expires,
+                now_iso,
+            ),
+        )
+        result["reset_token"] = raw_reset_token
+        result["reset_expires_in_seconds"] = reset_token_expire_minutes * 60
+    return result
+
+
+def validate_widget_challenge_precheck(
+    challenge_id: str,
+    purpose: str,
+    token_hash: str,
+    now: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verify challenge status and reject replayed widget tokens before calling MSG91."""
+    current = _utc_now(now)
+    with db_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM otp_verifications WHERE challenge_id = ?;",
+            (challenge_id,),
+        ).fetchone()
+        if row is None or row["purpose"] != purpose:
+            raise OTPVerificationError("Invalid or expired verification challenge.")
+        if row["is_consumed"] == 1:
+            raise OTPVerificationError("This OTP has already been used or invalidated.")
+        if int(row["attempt_count"]) >= int(row["max_attempts"]):
+            raise OTPVerificationError("Maximum OTP verification attempts exceeded.")
+        if current >= datetime.fromisoformat(row["expires_at"]):
+            raise OTPVerificationError("This OTP has expired. Please request a new code.")
+
+        replayed = conn.execute(
+            "SELECT 1 FROM consumed_widget_tokens WHERE token_hash = ?;",
+            (token_hash,),
+        ).fetchone()
+        if replayed is not None:
+            raise OTPVerificationError("This verification token has already been used.")
+        return dict(row)
+
+
+def record_failed_otp_attempt(
+    challenge_id: str,
+    purpose: str,
+    db_path: Optional[str] = None,
+) -> int:
+    """Increment attempt count on an unconsumed challenge and return remaining attempts."""
+    with db_transaction(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM otp_verifications WHERE challenge_id = ?;",
+            (challenge_id,),
+        ).fetchone()
+        if row is None or row["purpose"] != purpose or row["is_consumed"] == 1:
+            return 0
+        new_attempts = int(row["attempt_count"]) + 1
+        consume_flag = 1 if new_attempts >= int(row["max_attempts"]) else 0
+        conn.execute(
+            """
+            UPDATE otp_verifications
+            SET attempt_count = ?, is_consumed = ?
+            WHERE id = ? AND is_consumed = 0;
+            """,
+            (new_attempts, consume_flag, row["id"]),
+        )
+        return max(int(row["max_attempts"]) - new_attempts, 0)
+
+
+def verify_and_consume_widget_challenge(
+    challenge_id: str,
+    purpose: str,
+    token_hash: str,
+    verified_mobile_e164: str,
+    reset_token_expire_minutes: int = 10,
+    now: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Atomically verify mobile match, prevent token replay, consume challenge, and activate/issue reset."""
+    current = _utc_now(now)
+    now_iso = current.isoformat()
+
+    with db_transaction(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM otp_verifications WHERE challenge_id = ?;",
+            (challenge_id,),
+        ).fetchone()
+
+        if row is None or row["purpose"] != purpose:
+            raise OTPVerificationError("Invalid or expired verification challenge.")
+        if row["is_consumed"] == 1:
+            raise OTPVerificationError("This OTP has already been used or invalidated.")
+        if int(row["attempt_count"]) >= int(row["max_attempts"]):
+            raise OTPVerificationError("Maximum OTP verification attempts exceeded.")
+
+        if current >= datetime.fromisoformat(row["expires_at"]):
+            conn.execute(
+                "UPDATE otp_verifications SET is_consumed = 1 WHERE id = ?;",
+                (row["id"],),
+            )
+            conn.commit()
+            raise OTPVerificationError("This OTP has expired. Please request a new code.")
+
+        if row["mobile_number"] != verified_mobile_e164:
+            new_attempts = int(row["attempt_count"]) + 1
+            consume_flag = 1 if new_attempts >= int(row["max_attempts"]) else 0
             conn.execute(
                 """
-                UPDATE users
-                SET is_mobile_verified = 1, account_status = 'active', updated_at = ?
-                WHERE id = ?;
+                UPDATE otp_verifications
+                SET attempt_count = ?, is_consumed = ?
+                WHERE id = ? AND is_consumed = 0;
                 """,
-                (now_iso, user_id),
+                (new_attempts, consume_flag, row["id"]),
             )
-        elif purpose == "password_reset":
-            raw_reset_token = generate_opaque_token()
-            token_id = secrets.token_urlsafe(16)
-            reset_expires = (
-                current + timedelta(minutes=reset_token_expire_minutes)
-            ).isoformat()
+            conn.commit()
+            raise OTPVerificationError(
+                "Verified mobile number does not match this challenge."
+            )
+
+        try:
             conn.execute(
                 """
-                INSERT INTO password_reset_tokens (
-                    token_id, user_id, token_hash, expires_at, is_consumed, created_at
-                ) VALUES (?, ?, ?, ?, 0, ?);
+                INSERT INTO consumed_widget_tokens (
+                    token_hash, challenge_id, purpose, mobile_number, consumed_at
+                ) VALUES (?, ?, ?, ?, ?);
                 """,
-                (
-                    token_id,
-                    user_id,
-                    hash_opaque_token(raw_reset_token),
-                    reset_expires,
-                    now_iso,
-                ),
+                (token_hash, challenge_id, purpose, verified_mobile_e164, now_iso),
             )
-            result["reset_token"] = raw_reset_token
-            result["reset_expires_in_seconds"] = reset_token_expire_minutes * 60
+        except sqlite3.IntegrityError as exc:
+            raise OTPVerificationError("This verification token has already been used.") from exc
 
-        return result
+        cursor = conn.execute(
+            """
+            UPDATE otp_verifications
+            SET is_consumed = 1
+            WHERE id = ? AND is_consumed = 0;
+            """,
+            (row["id"],),
+        )
+        if cursor.rowcount != 1:
+            raise OTPVerificationError("This OTP has already been consumed.")
+
+        return _complete_otp_verification(
+            conn=conn,
+            user_id=int(row["user_id"]),
+            purpose=purpose,
+            now_iso=now_iso,
+            current=current,
+            reset_token_expire_minutes=reset_token_expire_minutes,
+        )
 
 
 def create_auth_session(

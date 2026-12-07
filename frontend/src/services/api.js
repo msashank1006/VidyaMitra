@@ -93,6 +93,33 @@ export async function apiRequest(endpoint, options = {}) {
   }
 }
 
+export async function getOtpConfig() {
+  return apiRequest('/auth/otp-config', { method: 'GET', skipRefresh: true });
+}
+
+export async function confirmOtpDispatched({ challengeId, purpose, widgetReqId }) {
+  return apiRequest('/auth/otp-dispatched', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({
+      challenge_id: challengeId,
+      purpose,
+      widget_req_id: widgetReqId || null,
+    }),
+  });
+}
+
+export async function reportOtpDispatchFailed({ challengeId, purpose }) {
+  return apiRequest('/auth/otp-dispatch-failed', {
+    method: 'POST',
+    skipRefresh: true,
+    body: JSON.stringify({
+      challenge_id: challengeId,
+      purpose,
+    }),
+  });
+}
+
 export async function getHealthStatus() {
   return apiRequest('/health', { skipRefresh: true });
 }
@@ -122,15 +149,21 @@ export async function sendOtp({ challengeId, email, purpose }) {
   });
 }
 
-export async function verifyOtp({ challengeId, otp, purpose }) {
+export async function verifyOtp({ challengeId, otp, msg91AccessToken, purpose }) {
+  const payload = {
+    challenge_id: challengeId,
+    purpose,
+  };
+  if (otp) {
+    payload.otp = otp;
+  }
+  if (msg91AccessToken) {
+    payload.msg91_access_token = msg91AccessToken;
+  }
   return apiRequest('/auth/verify-otp', {
     method: 'POST',
     skipRefresh: true,
-    body: JSON.stringify({
-      challenge_id: challengeId,
-      otp,
-      purpose,
-    }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -149,11 +182,15 @@ export async function logoutUser() {
   });
 }
 
-export async function forgotPassword({ email }) {
+export async function forgotPassword({ email, mobileNumber }) {
+  const payload = { email };
+  if (mobileNumber) {
+    payload.mobile_number = mobileNumber;
+  }
   return apiRequest('/auth/forgot-password', {
     method: 'POST',
     skipRefresh: true,
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(payload),
   });
 }
 

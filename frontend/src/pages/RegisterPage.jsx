@@ -1,7 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
-import { registerUser } from '../services/api';
+import {
+  confirmOtpDispatched,
+  getOtpConfig,
+  registerUser,
+  reportOtpDispatchFailed,
+} from '../services/api';
+import {
+  ensureMsg91WidgetReady,
+  getWidgetCaptchaState,
+  sendWidgetOtp,
+} from '../services/msg91Widget';
+
+const REGISTER_CAPTCHA_ID = 'msg91-register-captcha';
 
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -13,9 +25,56 @@ export default function RegisterPage() {
     password: '',
     confirmPassword: '',
   });
+  const [otpConfig, setOtpConfig] = useState({
+    otp_mode: 'test_local',
+    widget_id: '',
+    widget_token_auth: '',
+  });
+  const [widgetStatus, setWidgetStatus] = useState('idle');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    getOtpConfig()
+      .then((cfg) => {
+        if (active && cfg?.otp_mode) {
+          setOtpConfig(cfg);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isWidgetMode = otpConfig.otp_mode === 'msg91_widget';
+
+  useEffect(() => {
+    if (!isWidgetMode || !otpConfig.widget_id || !otpConfig.widget_token_auth) {
+      return;
+    }
+    let active = true;
+    setWidgetStatus('loading');
+    ensureMsg91WidgetReady({
+      widgetId: otpConfig.widget_id,
+      tokenAuth: otpConfig.widget_token_auth,
+      captchaRenderId: REGISTER_CAPTCHA_ID,
+    })
+      .then(() => {
+        if (active) setWidgetStatus('ready');
+      })
+      .catch((err) => {
+        if (active) {
+          setWidgetStatus('error');
+          setError(err?.message || 'Unable to initialize security verification widget.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isWidgetMode, otpConfig.widget_id, otpConfig.widget_token_auth]);
 
   const handleChange = (e) => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -30,6 +89,11 @@ export default function RegisterPage() {
       setError('Full name must be at least 2 characters.');
       return;
     }
+    const cleanLocalMobile = formData.mobileLocal.replace(/[\s-]+/g, '');
+    if (!/^\d{7,15}$/.test(cleanLocalMobile)) {
+      setError('Please enter a valid numeric mobile number.');
+      return;
+    }
     if (formData.password.length < 12) {
       setError('Password must be at least 12 characters long.');
       return;
@@ -39,10 +103,25 @@ export default function RegisterPage() {
       return;
     }
 
-    const fullMobile = `${formData.countryCode}${formData.mobileLocal.replace(/\s+/g, '')}`;
+    const fullMobile = `${formData.countryCode}${cleanLocalMobile}`;
 
     setSubmitting(true);
     try {
+      let activeConfig = otpConfig;
+      if (isWidgetMode) {
+        await ensureMsg91WidgetReady({
+          widgetId: activeConfig.widget_id,
+          tokenAuth: activeConfig.widget_token_auth,
+          captchaRenderId: REGISTER_CAPTCHA_ID,
+        });
+        const captchaState = getWidgetCaptchaState();
+        if (captchaState.visible && !captchaState.verified) {
+          setError('Please complete the CAPTCHA verification above before requesting an OTP.');
+          setSubmitting(false);
+          return;
+        }
+      }
+
       const result = await registerUser({
         fullName: formData.fullName.trim(),
         email: formData.email.trim(),
@@ -50,15 +129,53 @@ export default function RegisterPage() {
         password: formData.password,
       });
 
-      navigate('/verify-otp', {
-        state: {
+      const navState = {
+        challengeId: result.challenge_id,
+        purpose: 'registration',
+        expiresInSeconds: result.expires_in_seconds,
+        resendCooldownSeconds: result.resend_cooldown_seconds,
+        maskedMobile: result.masked_mobile,
+        otpMode: result.otp_mode || 'test_local',
+      };
+
+      if (result.otp_mode === 'msg91_widget') {
+        if (!activeConfig.widget_id || !activeConfig.widget_token_auth) {
+          activeConfig = (await getOtpConfig().catch(() => null)) || activeConfig;
+        }
+        const widgetId = activeConfig?.widget_id || '';
+        const widgetTokenAuth = activeConfig?.widget_token_auth || '';
+        let widgetResult;
+        try {
+          widgetResult = await sendWidgetOtp({
+            widgetId,
+            tokenAuth: widgetTokenAuth,
+            captchaRenderId: REGISTER_CAPTCHA_ID,
+            mobileNumber: fullMobile,
+          });
+        } catch (sdkErr) {
+          await reportOtpDispatchFailed({
+            challengeId: result.challenge_id,
+            purpose: 'registration',
+          }).catch(() => {});
+          throw sdkErr;
+        }
+
+        const confirmed = await confirmOtpDispatched({
           challengeId: result.challenge_id,
           purpose: 'registration',
-          expiresInSeconds: result.expires_in_seconds,
-          resendCooldownSeconds: result.resend_cooldown_seconds,
-          maskedMobile: result.masked_mobile,
-        },
-      });
+          widgetReqId: widgetResult.reqId,
+        }).catch(() => null);
+
+        navState.expiresInSeconds = confirmed?.expires_in_seconds ?? navState.expiresInSeconds;
+        navState.resendCooldownSeconds =
+          confirmed?.resend_cooldown_seconds ?? navState.resendCooldownSeconds;
+        navState.widgetReqId = widgetResult.reqId;
+        navState.widgetId = widgetId;
+        navState.widgetTokenAuth = widgetTokenAuth;
+        navState.mobileNumber = fullMobile;
+      }
+
+      navigate('/verify-otp', { state: navState });
     } catch (err) {
       setError(err.message || 'Registration failed. Please verify your details.');
     } finally {
@@ -201,6 +318,20 @@ export default function RegisterPage() {
               />
             </div>
           </div>
+
+          {isWidgetMode && (
+            <div className="form-group">
+              <div
+                id={REGISTER_CAPTCHA_ID}
+                style={{ minHeight: widgetStatus === 'loading' ? '40px' : undefined }}
+              />
+              {widgetStatus === 'loading' && (
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.35rem', marginBottom: 0 }}>
+                  Loading security verification...
+                </p>
+              )}
+            </div>
+          )}
 
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
             {submitting ? 'Creating Account...' : 'Register & Send OTP'}

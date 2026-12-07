@@ -1,5 +1,6 @@
 import logging
 from typing import Any, Dict
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from app.api.dependencies import (
@@ -24,11 +25,16 @@ from app.database.auth_repository import (
     create_or_update_pending_user,
     create_otp_challenge,
     get_otp_challenge_by_id,
+    mark_widget_otp_dispatch_failed,
+    mark_widget_otp_dispatched,
+    record_failed_otp_attempt,
     revoke_session_by_id,
     rotate_auth_session,
     update_otp_delivery_status,
     update_user_password_hash,
+    validate_widget_challenge_precheck,
     verify_and_consume_otp,
+    verify_and_consume_widget_challenge,
 )
 from app.database.repository import get_user_by_email, get_user_by_id
 from app.schemas.auth import (
@@ -38,6 +44,10 @@ from app.schemas.auth import (
     ForgotPasswordResponse,
     LoginRequest,
     MessageResponse,
+    OtpConfigResponse,
+    OtpDispatchConfirmRequest,
+    OtpDispatchConfirmResponse,
+    OtpDispatchFailedRequest,
     RegisterRequest,
     RegisterResponse,
     ResetPasswordRequest,
@@ -53,6 +63,7 @@ from app.services.security import (
     create_access_token,
     decode_access_token,
     generate_csrf_token,
+    hash_opaque_token,
     hash_password,
     hash_password_async,
     mask_mobile_number,
@@ -61,13 +72,47 @@ from app.services.security import (
     validate_password_policy,
     verify_password_async,
 )
-from app.services.sms_service import SMSProviderError, get_sms_provider
+from app.services.sms_service import (
+    SMSProviderError,
+    WidgetTokenRejectedError,
+    get_sms_provider,
+    get_widget_verifier,
+    has_sms_provider_override,
+    is_valid_config_value,
+)
 
 logger = logging.getLogger("vidyamitra.auth")
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Pre-computed Argon2id hash for constant-time dummy verification on unknown emails
 _DUMMY_PASSWORD_HASH = hash_password("VidyaMitra!Dummy#Timing2026")
+
+
+def _get_otp_mode(settings: Settings) -> str:
+    if has_sms_provider_override():
+        return "test_local"
+    mode = settings.SMS_PROVIDER.strip().lower()
+    if mode in ("msg91_widget", "msg91", "test_local"):
+        return mode
+    return "test_local"
+
+
+def _ensure_widget_configured(settings: Settings) -> None:
+    if (
+        not is_valid_config_value(settings.MSG91_WIDGET_ID)
+        or not is_valid_config_value(settings.MSG91_WIDGET_TOKEN_AUTH)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="OTP Widget credentials are not configured on the server.",
+        )
+    try:
+        get_widget_verifier(settings)
+    except SMSProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="OTP Widget verification credentials are not configured on the server.",
+        ) from exc
 
 
 def _to_public_user(user: Dict[str, Any]) -> UserPublic:
@@ -127,6 +172,30 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
     domain = settings.COOKIE_DOMAIN or None
     response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/api", domain=domain)
     response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/api/auth", domain=domain)
+
+
+@router.get("/otp-config", response_model=OtpConfigResponse, summary="Client-Safe OTP Widget Configuration")
+def get_otp_config(settings: Settings = Depends(get_settings)) -> OtpConfigResponse:
+    """Return active OTP delivery mode and strictly client-safe widget config (never private AuthKey)."""
+    mode = _get_otp_mode(settings)
+    if mode != "msg91_widget":
+        return OtpConfigResponse(otp_mode=mode)  # type: ignore[arg-type]
+
+    widget_id = (
+        settings.MSG91_WIDGET_ID.strip()
+        if is_valid_config_value(settings.MSG91_WIDGET_ID)
+        else ""
+    )
+    widget_token_auth = (
+        settings.MSG91_WIDGET_TOKEN_AUTH.strip()
+        if is_valid_config_value(settings.MSG91_WIDGET_TOKEN_AUTH)
+        else ""
+    )
+    return OtpConfigResponse(
+        otp_mode="msg91_widget",
+        widget_id=widget_id,
+        widget_token_auth=widget_token_auth,
+    )
 
 
 @router.get("/csrf", response_model=CsrfResponse, summary="Issue CSRF Token")
@@ -220,23 +289,31 @@ async def register(
             detail=str(exc),
         ) from exc
 
-    # External SMS dispatch happens outside any SQLite write transaction
-    try:
-        provider = get_sms_provider(settings)
-        delivery = provider.send_otp(
-            mobile_e164=mobile_e164,
-            message=f"Your VidyaMitra verification code is {raw_otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes.",
-            purpose="registration",
-            idempotency_key=challenge_id,
-        )
-        update_otp_delivery_status(challenge_id, delivery.status)
-    except SMSProviderError as exc:
-        update_otp_delivery_status(challenge_id, "failed")
-        logger.error("SMS provider failed during registration for challenge=%s", challenge_id)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send verification SMS right now. Please try again shortly.",
-        ) from exc
+    otp_mode = _get_otp_mode(settings)
+    if otp_mode == "msg91_widget":
+        _ensure_widget_configured(settings)
+        update_otp_delivery_status(challenge_id, "widget_pending")
+    else:
+        # External SMS dispatch happens outside any SQLite write transaction
+        try:
+            provider = get_sms_provider(settings)
+            delivery = await anyio.to_thread.run_sync(
+                lambda: provider.send_otp(
+                    mobile_e164=mobile_e164,
+                    message=f"Your VidyaMitra verification code is {raw_otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes.",
+                    purpose="registration",
+                    idempotency_key=challenge_id,
+                    otp=raw_otp,
+                )
+            )
+            update_otp_delivery_status(challenge_id, delivery.status)
+        except SMSProviderError as exc:
+            update_otp_delivery_status(challenge_id, "failed")
+            logger.error("SMS provider failed during registration for challenge=%s", challenge_id)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send verification SMS right now. Please try again shortly.",
+            ) from exc
 
     logger.info("Pending registration created user_id=%s challenge=%s", user_id, challenge_id)
     return RegisterResponse(
@@ -245,6 +322,7 @@ async def register(
         expires_in_seconds=expires_in,
         resend_cooldown_seconds=cooldown,
         masked_mobile=mask_mobile_number(mobile_e164),
+        otp_mode=otp_mode,
     )
 
 
@@ -321,50 +399,181 @@ def send_otp(
             detail=str(exc),
         ) from exc
 
-    try:
-        provider = get_sms_provider(settings)
-        delivery = provider.send_otp(
-            mobile_e164=user["mobile_number"],
-            message=f"Your VidyaMitra verification code is {raw_otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes.",
-            purpose=payload.purpose,
-            idempotency_key=challenge_id,
-        )
-        update_otp_delivery_status(challenge_id, delivery.status)
-    except SMSProviderError as exc:
-        update_otp_delivery_status(challenge_id, "failed")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send verification SMS right now.",
-        ) from exc
+    otp_mode = _get_otp_mode(settings)
+    if otp_mode == "msg91_widget":
+        _ensure_widget_configured(settings)
+        update_otp_delivery_status(challenge_id, "widget_pending")
+    else:
+        try:
+            provider = get_sms_provider(settings)
+            delivery = provider.send_otp(
+                mobile_e164=user["mobile_number"],
+                message=f"Your VidyaMitra verification code is {raw_otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes.",
+                purpose=payload.purpose,
+                idempotency_key=challenge_id,
+                otp=raw_otp,
+            )
+            update_otp_delivery_status(challenge_id, delivery.status)
+        except SMSProviderError as exc:
+            update_otp_delivery_status(challenge_id, "failed")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send verification SMS right now.",
+            ) from exc
 
     return SendOTPResponse(
         message="A new verification code has been dispatched.",
         challenge_id=challenge_id,
         expires_in_seconds=expires_in,
         resend_cooldown_seconds=cooldown,
+        otp_mode=otp_mode,
     )
 
 
-@router.post("/verify-otp", response_model=VerifyOTPResponse, summary="Verify Mobile OTP")
-def verify_otp(
-    payload: VerifyOTPRequest,
+@router.post(
+    "/otp-dispatched",
+    response_model=OtpDispatchConfirmResponse,
+    summary="Confirm Widget OTP Dispatch",
+)
+def confirm_otp_dispatched(
+    payload: OtpDispatchConfirmRequest,
     settings: Settings = Depends(get_settings),
-) -> VerifyOTPResponse:
-    """Verify a 6-digit OTP for registration activation or password recovery."""
+) -> OtpDispatchConfirmResponse:
+    """Record confirmed MSG91 Widget SMS dispatch and activate cooldown tracking."""
+    if _get_otp_mode(settings) != "msg91_widget":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP dispatch confirmation is only applicable in widget mode.",
+        )
     try:
-        result = verify_and_consume_otp(
+        confirmed = mark_widget_otp_dispatched(
             challenge_id=payload.challenge_id,
             purpose=payload.purpose,
-            otp_code=payload.otp,
-            otp_secret=settings.OTP_HMAC_SECRET,
-            reset_token_expire_minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES,
+            cooldown_seconds=settings.OTP_RESEND_COOLDOWN_SECONDS,
         )
     except OTPVerificationError as exc:
-        logger.warning("OTP verification failed for challenge=%s", payload.challenge_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+    logger.info(
+        "Widget OTP dispatch confirmed challenge=%s purpose=%s",
+        payload.challenge_id,
+        payload.purpose,
+    )
+    return OtpDispatchConfirmResponse(
+        message="OTP dispatch confirmed.",
+        challenge_id=confirmed["challenge_id"],
+        expires_in_seconds=confirmed["expires_in_seconds"],
+        resend_cooldown_seconds=confirmed["resend_cooldown_seconds"],
+    )
+
+
+@router.post(
+    "/otp-dispatch-failed",
+    response_model=MessageResponse,
+    summary="Mark Failed Widget OTP Dispatch",
+)
+def report_otp_dispatch_failed(
+    payload: OtpDispatchFailedRequest,
+    settings: Settings = Depends(get_settings),
+) -> MessageResponse:
+    """Mark an unconfirmed widget challenge as failed so retries are not blocked by false cooldown."""
+    if _get_otp_mode(settings) != "msg91_widget":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP dispatch failure reporting is only applicable in widget mode.",
+        )
+    updated = mark_widget_otp_dispatch_failed(
+        challenge_id=payload.challenge_id,
+        purpose=payload.purpose,
+    )
+    if updated:
+        logger.warning(
+            "Widget OTP dispatch marked failed challenge=%s purpose=%s",
+            payload.challenge_id,
+            payload.purpose,
+        )
+    return MessageResponse(message="Failed OTP dispatch recorded.")
+
+
+@router.post("/verify-otp", response_model=VerifyOTPResponse, summary="Verify Mobile OTP")
+async def verify_otp(
+    payload: VerifyOTPRequest,
+    settings: Settings = Depends(get_settings),
+) -> VerifyOTPResponse:
+    """Verify a 6-digit OTP or MSG91 Widget token for registration activation or password recovery."""
+    otp_mode = _get_otp_mode(settings)
+    if otp_mode == "msg91_widget":
+        if not payload.msg91_access_token:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A valid MSG91 verification token is required.",
+            )
+        token_value = payload.msg91_access_token.strip()
+        token_hash = hash_opaque_token(token_value)
+        try:
+            validate_widget_challenge_precheck(
+                challenge_id=payload.challenge_id,
+                purpose=payload.purpose,
+                token_hash=token_hash,
+            )
+            verifier = get_widget_verifier(settings)
+            verified_mobile_e164 = await anyio.to_thread.run_sync(
+                verifier.verify_access_token, token_value
+            )
+            result = verify_and_consume_widget_challenge(
+                challenge_id=payload.challenge_id,
+                purpose=payload.purpose,
+                token_hash=token_hash,
+                verified_mobile_e164=verified_mobile_e164,
+                reset_token_expire_minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES,
+            )
+        except WidgetTokenRejectedError as exc:
+            remaining = record_failed_otp_attempt(payload.challenge_id, payload.purpose)
+            logger.warning("MSG91 widget token rejected for challenge=%s", payload.challenge_id)
+            detail = (
+                "Maximum OTP verification attempts exceeded."
+                if remaining == 0
+                else "Invalid or expired verification token."
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=detail,
+            ) from exc
+        except SMSProviderError as exc:
+            logger.error("MSG91 widget verifier unavailable for challenge=%s", payload.challenge_id)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to verify OTP right now. Please try again shortly.",
+            ) from exc
+        except OTPVerificationError as exc:
+            logger.warning("Widget OTP challenge failed for challenge=%s", payload.challenge_id)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+    else:
+        if not payload.otp:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A 6-digit OTP code is required.",
+            )
+        try:
+            result = verify_and_consume_otp(
+                challenge_id=payload.challenge_id,
+                purpose=payload.purpose,
+                otp_code=payload.otp,
+                otp_secret=settings.OTP_HMAC_SECRET,
+                reset_token_expire_minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES,
+            )
+        except OTPVerificationError as exc:
+            logger.warning("OTP verification failed for challenge=%s", payload.challenge_id)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
 
     if payload.purpose == "registration":
         logger.info("Registration OTP verified for user_id=%s", result["user_id"])
@@ -564,11 +773,13 @@ def forgot_password(
             detail=str(exc),
         ) from exc
 
+    otp_mode = _get_otp_mode(settings)
     generic_response = ForgotPasswordResponse(
         message="If an eligible account exists for this email, a recovery OTP has been sent to its registered mobile number.",
         challenge_id=None,
         expires_in_seconds=settings.OTP_EXPIRE_MINUTES * 60,
         resend_cooldown_seconds=settings.OTP_RESEND_COOLDOWN_SECONDS,
+        otp_mode=otp_mode,
     )
 
     user = get_user_by_email(norm_email)
@@ -578,6 +789,17 @@ def forgot_password(
         or user["is_mobile_verified"] != 1
     ):
         return generic_response
+
+    if otp_mode == "msg91_widget":
+        if not payload.mobile_number:
+            return generic_response
+        try:
+            supplied_mobile = normalize_mobile_e164(payload.mobile_number)
+        except AuthValidationError:
+            return generic_response
+        if supplied_mobile != user["mobile_number"]:
+            return generic_response
+        _ensure_widget_configured(settings)
 
     try:
         challenge_id, raw_otp, expires_in, cooldown = create_otp_challenge(
@@ -597,27 +819,32 @@ def forgot_password(
             detail=str(exc),
         ) from exc
 
-    try:
-        provider = get_sms_provider(settings)
-        delivery = provider.send_otp(
-            mobile_e164=user["mobile_number"],
-            message=f"Your VidyaMitra password reset code is {raw_otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes.",
-            purpose="password_reset",
-            idempotency_key=challenge_id,
-        )
-        update_otp_delivery_status(challenge_id, delivery.status)
-    except SMSProviderError as exc:
-        update_otp_delivery_status(challenge_id, "failed")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send recovery SMS right now.",
-        ) from exc
+    if otp_mode == "msg91_widget":
+        update_otp_delivery_status(challenge_id, "widget_pending")
+    else:
+        try:
+            provider = get_sms_provider(settings)
+            delivery = provider.send_otp(
+                mobile_e164=user["mobile_number"],
+                message=f"Your VidyaMitra password reset code is {raw_otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes.",
+                purpose="password_reset",
+                idempotency_key=challenge_id,
+                otp=raw_otp,
+            )
+            update_otp_delivery_status(challenge_id, delivery.status)
+        except SMSProviderError as exc:
+            update_otp_delivery_status(challenge_id, "failed")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send recovery SMS right now.",
+            ) from exc
 
     return ForgotPasswordResponse(
         message=generic_response.message,
         challenge_id=challenge_id,
         expires_in_seconds=expires_in,
         resend_cooldown_seconds=cooldown,
+        otp_mode=otp_mode,
     )
 
 

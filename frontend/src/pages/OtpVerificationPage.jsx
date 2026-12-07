@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { sendOtp, verifyOtp } from '../services/api';
+import {
+  confirmOtpDispatched,
+  getOtpConfig,
+  reportOtpDispatchFailed,
+  sendOtp,
+  verifyOtp,
+} from '../services/api';
+import { retryWidgetOtp, verifyWidgetOtp } from '../services/msg91Widget';
+
+const VERIFY_CAPTCHA_ID = 'msg91-verify-captcha';
 
 function formatCountdown(seconds) {
   const m = Math.floor(seconds / 60);
@@ -16,6 +25,13 @@ export default function OtpVerificationPage() {
   const [challengeId, setChallengeId] = useState(state.challengeId || '');
   const purpose = state.purpose || 'registration';
   const maskedMobile = state.maskedMobile || '';
+  const [otpMode, setOtpMode] = useState(state.otpMode || 'test_local');
+  const [widgetReqId, setWidgetReqId] = useState(state.widgetReqId || '');
+  const [widgetConfig, setWidgetConfig] = useState({
+    widgetId: state.widgetId || '',
+    widgetTokenAuth: state.widgetTokenAuth || '',
+  });
+  const mobileNumber = state.mobileNumber || '';
 
   const [otp, setOtp] = useState('');
   const [expiresIn, setExpiresIn] = useState(state.expiresInSeconds ?? 300);
@@ -50,11 +66,35 @@ export default function OtpVerificationPage() {
 
     setSubmitting(true);
     try {
-      const result = await verifyOtp({
-        challengeId,
-        otp: otp.trim(),
-        purpose,
-      });
+      let result;
+      if (otpMode === 'msg91_widget') {
+        let activeConfig = widgetConfig;
+        if (!activeConfig.widgetId || !activeConfig.widgetTokenAuth) {
+          const cfg = await getOtpConfig().catch(() => null);
+          activeConfig = {
+            widgetId: cfg?.widget_id || '',
+            widgetTokenAuth: cfg?.widget_token_auth || '',
+          };
+          setWidgetConfig(activeConfig);
+        }
+        const widgetVerify = await verifyWidgetOtp({
+          widgetId: activeConfig.widgetId,
+          tokenAuth: activeConfig.widgetTokenAuth,
+          otp: otp.trim(),
+          reqId: widgetReqId,
+        });
+        result = await verifyOtp({
+          challengeId,
+          msg91AccessToken: widgetVerify.accessToken,
+          purpose,
+        });
+      } else {
+        result = await verifyOtp({
+          challengeId,
+          otp: otp.trim(),
+          purpose,
+        });
+      }
 
       if (purpose === 'registration') {
         navigate('/login', {
@@ -86,11 +126,61 @@ export default function OtpVerificationPage() {
     setResending(true);
     try {
       const result = await sendOtp({ challengeId, purpose });
+      const activeMode = result.otp_mode || otpMode;
+      if (result.otp_mode) {
+        setOtpMode(result.otp_mode);
+      }
+
+      let nextExpiresIn = result.expires_in_seconds ?? 300;
+      let nextCooldown = result.resend_cooldown_seconds ?? 60;
+      const nextChallengeId = result.challenge_id || challengeId;
+
+      if (activeMode === 'msg91_widget') {
+        let activeConfig = widgetConfig;
+        if (!activeConfig.widgetId || !activeConfig.widgetTokenAuth) {
+          const cfg = await getOtpConfig().catch(() => null);
+          activeConfig = {
+            widgetId: cfg?.widget_id || '',
+            widgetTokenAuth: cfg?.widget_token_auth || '',
+          };
+          setWidgetConfig(activeConfig);
+        }
+        let retryResult;
+        try {
+          retryResult = await retryWidgetOtp({
+            widgetId: activeConfig.widgetId,
+            tokenAuth: activeConfig.widgetTokenAuth,
+            captchaRenderId: VERIFY_CAPTCHA_ID,
+            reqId: widgetReqId,
+            mobileNumber,
+          });
+        } catch (sdkErr) {
+          await reportOtpDispatchFailed({
+            challengeId: nextChallengeId,
+            purpose,
+          }).catch(() => {});
+          setCooldown(0);
+          throw sdkErr;
+        }
+
+        const confirmed = await confirmOtpDispatched({
+          challengeId: nextChallengeId,
+          purpose,
+          widgetReqId: retryResult.reqId,
+        }).catch(() => null);
+
+        nextExpiresIn = confirmed?.expires_in_seconds ?? nextExpiresIn;
+        nextCooldown = confirmed?.resend_cooldown_seconds ?? nextCooldown;
+        if (retryResult.reqId) {
+          setWidgetReqId(retryResult.reqId);
+        }
+      }
+
       if (result.challenge_id) {
         setChallengeId(result.challenge_id);
       }
-      setExpiresIn(result.expires_in_seconds ?? 300);
-      setCooldown(result.resend_cooldown_seconds ?? 60);
+      setExpiresIn(nextExpiresIn);
+      setCooldown(nextCooldown);
       setInfo(result.message || 'A new verification code has been dispatched.');
     } catch (err) {
       setError(err.message || 'Unable to resend OTP right now.');
@@ -174,6 +264,10 @@ export default function OtpVerificationPage() {
               required
             />
           </div>
+
+          {otpMode === 'msg91_widget' && (
+            <div id={VERIFY_CAPTCHA_ID} style={{ marginBottom: '0.75rem' }} />
+          )}
 
           <button
             type="submit"
