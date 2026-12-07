@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import {
   CategoryBarChart,
   CHART_COLORS,
@@ -9,7 +10,6 @@ import {
 } from '../components/charts/AnalyticsCharts';
 import FormattedContent from '../components/FormattedContent';
 import { CardGridSkeleton } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import { listResumeReports } from '../services/api';
 
 export default function ResumeReportPage() {
@@ -43,7 +43,7 @@ export default function ResumeReportPage() {
   if (loading) {
     return (
       <div>
-        <PageHeader title="Resume Evaluation Report" subtitle="Loading evaluation reports..." />
+        <AuroraPageHeader title="Resume Evaluation Report" subtitle="Loading evaluation reports..." badge="Report" theme="indigo" illustration="report" />
         <CardGridSkeleton count={3} height="190px" />
       </div>
     );
@@ -88,9 +88,12 @@ export default function ResumeReportPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="Resume Evaluation Report"
         subtitle="Structured AI evaluation grounded in your uploaded resume text."
+        badge="Rubric Report"
+        theme="indigo"
+        illustration="report"
         action={
           <Link to="/resume-evaluator" className="btn btn-primary">
             Evaluate Another Resume
@@ -105,7 +108,7 @@ export default function ResumeReportPage() {
       )}
 
       {!selected || !r ? (
-        <div className="card">
+        <div className="card card-pastel-lavender">
           <h2 className="card-title">No Evaluation Reports Yet</h2>
           <p style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>
             Upload a PDF or DOCX resume and click <strong>Evaluate</strong> to generate your report.
@@ -117,7 +120,7 @@ export default function ResumeReportPage() {
       ) : (
         <>
           {reports.length > 1 && (
-            <div className="card" style={{ marginBottom: '1.25rem' }}>
+            <div className="card card-pastel-ice" style={{ marginBottom: '1.25rem' }}>
               <label className="form-label" htmlFor="report-select">Select Saved Report</label>
               <select
                 id="report-select"
@@ -186,7 +189,7 @@ export default function ResumeReportPage() {
           </div>
 
           <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
-            <div className="card card-pastel-lavender">
+            <div className="card card-pastel-sky">
               <div className="stat-label">Target Role Alignment</div>
               <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--midnight-navy)', margin: '0.25rem 0' }}>
                 {selected.target_role || 'General'}
@@ -195,7 +198,7 @@ export default function ResumeReportPage() {
                 <FormattedContent text={r.target_role_alignment} compact />
               </div>
             </div>
-            <div className="card card-pastel-ice">
+            <div className="card card-pastel-lavender">
               <div className="stat-label">ATS Compatibility Notes</div>
               <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0.4rem 0 0' }}>
                 <FormattedContent text={r.ats_compatibility_estimate} compact />
@@ -204,13 +207,13 @@ export default function ResumeReportPage() {
           </div>
 
           <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
-            <div className="card card-pastel-mint">
+            <div className="card card-pastel-emerald">
               <h2 className="card-title">Strengths</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.strengths.map((s, i) => <li key={i}><FormattedContent text={s} compact /></li>)}
               </ul>
             </div>
-            <div className="card card-pastel-peach">
+            <div className="card card-pastel-rose">
               <h2 className="card-title">Weaknesses &amp; Missing Information</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.weaknesses.map((w, i) => <li key={`w-${i}`}><FormattedContent text={w} compact /></li>)}
@@ -220,12 +223,12 @@ export default function ResumeReportPage() {
           </div>
 
           <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
-            <div className="card">
+            <div className="card card-pastel-ice">
               <h2 className="card-title">Extracted Skills</h2>
               <p style={{ fontSize: '0.88rem' }}><strong>Technical:</strong> {r.technical_skills.join(', ') || 'None detected'}</p>
               <p style={{ fontSize: '0.88rem', marginBottom: 0 }}><strong>Soft:</strong> {r.soft_skills.join(', ') || 'None detected'}</p>
             </div>
-            <div className="card">
+            <div className="card card-pastel-lavender">
               <h2 className="card-title">Suggested Resume Summary</h2>
               <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', margin: 0 }}>
                 <FormattedContent text={r.suggested_summary} compact />
@@ -233,7 +236,7 @@ export default function ResumeReportPage() {
             </div>
           </div>
 
-          <div className="card">
+          <div className="card card-pastel-amber">
             <h2 className="card-title">Improvement Suggestions &amp; Recommended Actions</h2>
             <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
               {r.formatting_recommendations.map((x, i) => <li key={`f-${i}`}><FormattedContent text={x} compact /></li>)}

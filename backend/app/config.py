@@ -20,15 +20,25 @@ class Settings(BaseSettings):
     DATABASE_PATH: str = "vidyamitra.db"
     DB_BUSY_TIMEOUT_MS: int = 5000
 
-    # Resume Upload Configuration (Phase 9)
+    # Resume & Avatar Upload Configuration (Phase 9+)
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_MB: int = 5
+    AVATAR_UPLOAD_DIR: str = "uploads/avatars"
+    MAX_AVATAR_UPLOAD_SIZE_MB: int = 5
 
     # GroqCloud AI Configuration (Phase 10+)
     GROQ_API_KEY: str = ""
     GROQ_MODEL_ID: str = "openai/gpt-oss-120b"
     GROQ_TIMEOUT_SECONDS: float = 30.0
     GROQ_MAX_RETRIES: int = 2
+
+    # Speech-to-Text & Video/Voice Interview Configuration (Phases 22-27)
+    GROQ_STT_MODEL_ID: str = "whisper-large-v3-turbo"
+    GROQ_STT_TIMEOUT_SECONDS: float = 45.0
+    MAX_AUDIO_UPLOAD_SIZE_MB: int = 15
+    MAX_VOICE_ANSWER_DURATION_SECONDS: int = 180
+    INTERVIEW_RUBRIC_VERSION: str = "v3-semantic-hybrid"
+    INTERVIEW_TEMP_AUDIO_DIR: str = "temp_audio"
 
     # Embeddings & RAG Configuration (Phases 12-13)
     EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
@@ -110,6 +120,23 @@ class Settings(BaseSettings):
     def resolved_upload_dir(self) -> Path:
         """Resolve UPLOAD_DIR consistently relative to backend/ regardless of CWD."""
         path = Path(self.UPLOAD_DIR.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    @property
+    def resolved_avatar_dir(self) -> Path:
+        """Resolve AVATAR_UPLOAD_DIR consistently relative to backend/ regardless of CWD."""
+        path = Path(self.AVATAR_UPLOAD_DIR.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    @property
+    def resolved_temp_audio_dir(self) -> Path:
+        path = Path(self.INTERVIEW_TEMP_AUDIO_DIR.strip())
         if not path.is_absolute():
             path = BACKEND_ROOT / path
         path.mkdir(parents=True, exist_ok=True)

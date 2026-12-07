@@ -36,8 +36,11 @@ npm-debug.log*
 # Private user uploads
 backend/uploads/
 uploads/
+backend/temp_audio/
+temp_audio/
 
 # Vector database storage
+vector_storage/
 vector_storage/chroma_db/
 chroma_db/
 

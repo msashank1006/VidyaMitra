@@ -46,6 +46,8 @@ class ProfileResponse(BaseModel):
     github_url: str
     linkedin_url: str
     portfolio_url: str
+    avatar_url: str = ""
+    avatar_updated_at: Optional[str] = None
     skills: List[SkillItem]
     completion: ProfileCompletionResponse
     updated_at: str
@@ -84,6 +86,7 @@ class ActivityItem(BaseModel):
 class DashboardResponse(BaseModel):
     welcome_name: str
     target_role: str
+    avatar_url: str = ""
     profile_completion: ProfileCompletionResponse
     resumes_count: int
     analyses_count: int

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Award, CheckCircle2, Clock, Target } from 'lucide-react';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import {
   CategoryBarChart,
   CHART_COLORS,
@@ -8,7 +9,6 @@ import {
   TrendLineChart,
 } from '../components/charts/AnalyticsCharts';
 import { CardGridSkeleton } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
 import { getProgress } from '../services/api';
 
@@ -41,7 +41,7 @@ export default function ProgressTrackerPage() {
   if (loading) {
     return (
       <div>
-        <PageHeader title="Progress Tracker" subtitle="Loading real preparation metrics..." />
+        <AuroraPageHeader title="Progress Tracker" subtitle="Loading real preparation metrics..." badge="Growth Analytics" theme="emerald" illustration="progress" />
         <CardGridSkeleton count={3} height="180px" />
       </div>
     );
@@ -50,7 +50,7 @@ export default function ProgressTrackerPage() {
   if (error || !progress) {
     return (
       <div>
-        <PageHeader title="Progress Tracker" subtitle="Unable to load progress data." />
+        <AuroraPageHeader title="Progress Tracker" subtitle="Unable to load progress data." badge="Growth Analytics" theme="emerald" illustration="progress" />
         <div role="alert" className="card alert-banner alert-error">
           {error || 'No progress data available.'}
         </div>
@@ -101,9 +101,12 @@ export default function ProgressTrackerPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="Progress Tracker"
         subtitle={`Overall Career Preparation: ${progress.overall_preparation_percentage}% (${progress.calculation_formula})`}
+        badge="Career Readiness Analytics"
+        theme="emerald"
+        illustration="progress"
       />
 
       <div className="grid-4" style={{ marginBottom: '1.25rem' }}>
@@ -131,7 +134,7 @@ export default function ProgressTrackerPage() {
               : 'No learning tasks yet.'
           }
         />
-        <div className="card">
+        <div className="card card-pastel-sky">
           <h2 className="card-title">Documented Calculation</h2>
           <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0 }}>
             {progress.calculation_formula}
@@ -206,7 +209,7 @@ export default function ProgressTrackerPage() {
         />
       </div>
 
-      <div className="card">
+      <div className="card card-pastel-lavender">
         <h2 className="card-title">Module Progress Bars</h2>
         <ProgressBar label="Student Profile" value={progress.profile_completion_percentage} />
         <ProgressBar label="Latest Resume Score" value={progress.latest_resume_score} />

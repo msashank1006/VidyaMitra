@@ -37,6 +37,8 @@ from app.database.auth_repository import (
     verify_and_consume_widget_challenge,
 )
 from app.database.repository import get_user_by_email, get_user_by_id
+from app.database.profile_repository import get_user_avatar_meta
+from app.services.profile_service import build_avatar_url
 from app.schemas.auth import (
     AuthSessionResponse,
     CsrfResponse,
@@ -116,6 +118,7 @@ def _ensure_widget_configured(settings: Settings) -> None:
 
 
 def _to_public_user(user: Dict[str, Any]) -> UserPublic:
+    avatar_meta = get_user_avatar_meta(int(user["id"]))
     return UserPublic(
         id=int(user["id"]),
         full_name=user["full_name"],
@@ -123,6 +126,10 @@ def _to_public_user(user: Dict[str, Any]) -> UserPublic:
         mobile_masked=mask_mobile_number(user["mobile_number"]),
         is_mobile_verified=bool(user["is_mobile_verified"]),
         account_status=user["account_status"],
+        avatar_url=build_avatar_url(
+            avatar_meta.get("avatar_filename", ""),
+            avatar_meta.get("avatar_updated_at"),
+        ),
     )
 
 

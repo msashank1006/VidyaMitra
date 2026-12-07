@@ -23,7 +23,9 @@ import {
 import { DashboardSkeleton } from '../components/LoadingSkeleton';
 import { AuroraWaveBackdrop, CareerJourneyBannerIllustration } from '../components/MidnightAuroraAssets';
 import PageHeader from '../components/PageHeader';
+import { ProfileAvatar } from '../components/ProfileAvatar';
 import StatCard from '../components/StatCard';
+import { useAuth } from '../context/AuthContext';
 import { getDashboard, getProgress } from '../services/api';
 
 const quickAccessModules = [
@@ -37,6 +39,7 @@ const quickAccessModules = [
 ];
 
 export default function DashboardPage() {
+  const { user } = useAuth();
   const [dashboard, setDashboard] = useState(null);
   const [progress, setProgress] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -147,13 +150,22 @@ export default function DashboardPage() {
       <section className="dashboard-welcome-banner" aria-label="Career Workspace Overview">
         <AuroraWaveBackdrop variant="banner" />
         <div className="welcome-banner-content">
-          <div className="welcome-kicker">
-            <Sparkles size={13} />
-            <span>Midnight Aurora Workspace</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '0.55rem', flexWrap: 'wrap' }}>
+            <ProfileAvatar
+              name={dashboard?.welcome_name || user?.full_name || 'Student'}
+              avatarUrl={dashboard?.avatar_url || user?.avatar_url || ''}
+              size={62}
+            />
+            <div>
+              <div className="welcome-kicker" style={{ marginBottom: '0.35rem' }}>
+                <Sparkles size={13} />
+                <span>Midnight Aurora Workspace</span>
+              </div>
+              <h1 className="welcome-banner-title" style={{ marginBottom: 0 }}>
+                Welcome, {dashboard?.welcome_name || 'Student'}
+              </h1>
+            </div>
           </div>
-          <h1 className="welcome-banner-title">
-            Welcome, {dashboard?.welcome_name || 'Student'}
-          </h1>
           <p className="welcome-banner-subtitle">
             {dashboard.target_role
               ? `Target Role: ${dashboard.target_role} • Readiness: ${readinessScore}%`
@@ -314,7 +326,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid-2">
-        <div className="card">
+        <div className="card card-pastel-sky">
           <h2 className="card-title">Quick Access Modules</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginTop: '0.85rem' }}>
             {quickAccessModules.map((item) => {
@@ -339,7 +351,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="card">
+        <div className="card card-pastel-lavender">
           <h2 className="card-title">Recent Activity</h2>
           {recentActivity.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', marginTop: '0.75rem' }}>

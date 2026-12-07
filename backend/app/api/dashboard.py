@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from app.api.dependencies import get_current_user
 from app.database.profile_repository import get_dashboard_aggregates, get_full_profile
 from app.schemas.profile import DashboardResponse
-from app.services.profile_service import calculate_profile_completion
+from app.services.profile_service import build_avatar_url, calculate_profile_completion
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
@@ -18,10 +18,12 @@ def read_dashboard(current_user: Dict[str, Any] = Depends(get_current_user)) -> 
         bundle["user"], bundle["profile"], bundle["skills"]
     )
     stats = get_dashboard_aggregates(user_id)
+    prof = bundle["profile"]
 
     return DashboardResponse(
         welcome_name=bundle["user"]["full_name"],
-        target_role=bundle["profile"].get("target_role", ""),
+        target_role=prof.get("target_role", ""),
+        avatar_url=build_avatar_url(prof.get("avatar_filename", ""), prof.get("avatar_updated_at")),
         profile_completion=completion,
         **stats,
     )

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Send, Trash2 } from 'lucide-react';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import FormattedContent from '../components/FormattedContent';
 import { SkeletonBlock } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import { chatWithAssistant, clearChatHistory, getChatHistory } from '../services/api';
 
 const SUGGESTED_QUESTIONS = [
@@ -80,11 +80,14 @@ export default function AiAssistantPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="AI Career Assistant"
         subtitle="Ask career questions grounded in your profile and VidyaMitra's ChromaDB knowledge base."
+        badge="RAG Mentor"
+        theme="navy"
+        illustration="assistant"
         action={
-          <button type="button" className="btn btn-secondary" onClick={handleClear} disabled={messages.length === 0}>
+          <button type="button" className="btn btn-aurora-outline" onClick={handleClear} disabled={messages.length === 0}>
             <Trash2 size={15} />
             <span>New Chat</span>
           </button>
@@ -118,7 +121,7 @@ export default function AiAssistantPage() {
         ))}
       </div>
 
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: '420px' }}>
+      <div className="card card-pastel-lavender" style={{ display: 'flex', flexDirection: 'column', minHeight: '420px' }}>
         <div className="assistant-chat-box">
           {loading ? (
             <div role="status" aria-label="Loading conversation" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

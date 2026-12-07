@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import AutocompleteInput from '../components/AutocompleteInput';
 import {
   CategoryBarChart,
@@ -8,7 +9,6 @@ import {
 } from '../components/charts/AnalyticsCharts';
 import FormattedContent from '../components/FormattedContent';
 import { CardGridSkeleton } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import { TARGET_ROLES } from '../data/profileSuggestions';
 import { analyzeSkillGap, listSkillGaps } from '../services/api';
 
@@ -93,9 +93,12 @@ export default function SkillGapAnalyzerPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="Skill Gap Analyzer"
         subtitle="Compare your verified profile and resume skills against target job role requirements."
+        badge="Skill Intelligence"
+        theme="cyan"
+        illustration="skills"
       />
 
       {error && (
@@ -104,7 +107,7 @@ export default function SkillGapAnalyzerPage() {
         </div>
       )}
 
-      <form onSubmit={handleAnalyze} className="card" style={{ marginBottom: '1.25rem', maxWidth: '680px' }}>
+      <form onSubmit={handleAnalyze} className="card card-pastel-sky" style={{ marginBottom: '1.25rem', maxWidth: '680px' }}>
         <div className="form-group">
           <label className="form-label" htmlFor="gap-role">Target Job Role</label>
           <AutocompleteInput
@@ -124,7 +127,7 @@ export default function SkillGapAnalyzerPage() {
       {loading ? (
         <CardGridSkeleton count={2} height="190px" />
       ) : !selected || !r ? (
-        <div className="card">
+        <div className="card card-pastel-lavender">
           <h2 className="card-title">No Skill Gap Reports Yet</h2>
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>
             Enter a target job role above to compare your verified skills and identify learning priorities.
@@ -132,7 +135,7 @@ export default function SkillGapAnalyzerPage() {
         </div>
       ) : (
         <>
-          <div className="card" style={{ marginBottom: '1.25rem' }}>
+          <div className="card card-pastel-lavender" style={{ marginBottom: '1.25rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
               <div>
                 <h2 className="card-title" style={{ marginBottom: '0.2rem' }}>
@@ -202,19 +205,19 @@ export default function SkillGapAnalyzerPage() {
           </div>
 
           <div className="grid-3" style={{ marginBottom: '1.25rem' }}>
-            <div className="card card-pastel-mint">
+            <div className="card card-pastel-emerald">
               <h2 className="card-title">Matched Skills ({r.matched_skills.length})</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.matched_skills.map((s, i) => <li key={i}>{s}</li>)}
               </ul>
             </div>
-            <div className="card card-pastel-peach">
+            <div className="card card-pastel-rose">
               <h2 className="card-title">Not Demonstrated ({r.missing_skills.length})</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.missing_skills.map((s, i) => <li key={i}>{s}</li>)}
               </ul>
             </div>
-            <div className="card card-pastel-lavender">
+            <div className="card card-pastel-amber">
               <h2 className="card-title">Uncertain / Needs Evidence</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.uncertain_skills.map((s, i) => <li key={i}>{s}</li>)}
@@ -223,7 +226,7 @@ export default function SkillGapAnalyzerPage() {
           </div>
 
           <div className="grid-2">
-            <div className="card">
+            <div className="card card-pastel-lavender">
               <h2 className="card-title">Priority Gaps &amp; Recommendations</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.priority_gaps.map((p, i) => (
@@ -236,7 +239,7 @@ export default function SkillGapAnalyzerPage() {
                 ))}
               </ul>
             </div>
-            <div className="card">
+            <div className="card card-pastel-mint">
               <h2 className="card-title">Suggested Projects</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.suggested_projects.map((proj, i) => (

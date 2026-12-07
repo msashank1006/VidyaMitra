@@ -32,7 +32,7 @@ flowchart TD
     G --> A["RAG AI Career Assistant (ChromaDB + GroqCloud)"]
 ```
 
-## Database ER Overview (Schema v4)
+## Database ER Overview (Schema v8)
 
 ```mermaid
 erDiagram
@@ -56,8 +56,8 @@ erDiagram
 
 ```text
 VidyaMitra/
-├── frontend/                  # React + Vite + Recharts + Vitest UI (Midnight Aurora theme, vercel.json)
-│   ├── src/components/        # Layout, MidnightAuroraAssets, LoadingSkeleton, FormattedContent, charts/AnalyticsCharts
+├── frontend/                  # React + Vite + Recharts + Vitest UI (Complete Midnight Aurora UI, 3-state sidebar, vercel.json)
+│   ├── src/components/        # Layout, AuroraPageHeader, AuroraModal, CodeEditor (CM6), ProfileAvatar, AccountDropdown, MidnightAuroraAssets, LoadingSkeleton, FormattedContent, charts/AnalyticsCharts
 ├── backend/                   # FastAPI REST API, sqlite3 database, AI & RAG services
 ├── knowledge_base/            # Curated career documents for ChromaDB ingestion
 ├── vector_storage/            # Local ChromaDB persistent storage (gitignored)
@@ -114,9 +114,21 @@ npm run build
 
 - **Health:** `GET /`, `GET /api/health`, `GET /api/health/db`
 - **Auth:** `GET /api/auth/otp-config`, `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/send-otp`, `POST /api/auth/otp-dispatched`, `POST /api/auth/otp-dispatch-failed`, `POST /api/auth/verify-otp`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/me`
-- **Profile & Dashboard:** `GET/PATCH /api/profile`, `GET /api/profile/completion`, `GET/POST /api/profile/skills`, `DELETE /api/profile/skills/{id}`, `GET /api/dashboard`, `GET /api/progress`
+- **Profile & Dashboard:** `GET/PATCH /api/profile`, `GET /api/profile/completion`, `POST/GET/DELETE /api/profile/avatar`, `GET /api/profile/avatar/{user_id}`, `GET/POST /api/profile/skills`, `DELETE /api/profile/skills/{id}`, `GET /api/dashboard`, `GET /api/progress`
 - **Resumes & Skills:** `POST /api/resumes/upload`, `GET /api/resumes`, `GET /api/resumes/{id}`, `DELETE /api/resumes/{id}`, `POST /api/resumes/{id}/analyze`, `GET /api/resumes/{id}/report`, `GET /api/resumes/reports/all`, `GET /api/skills`, `POST /api/skills/analyze`, `GET /api/skills/gaps`
-- **Interview, Career & RAG Assistant:** `POST /api/interview/start`, `POST /api/interview/answer`, `GET /api/interview/history`, `POST /api/career/roadmap`, `GET /api/career/plans`, `PATCH /api/career/tasks/{id}`, `POST /api/knowledge/index`, `GET /api/knowledge/documents`, `POST /api/knowledge/search`, `POST /api/assistant/chat`, `GET/DELETE /api/assistant/history`
+- **Interview, Career & RAG Assistant:** `POST /api/interview/start`, `GET /api/interview/capabilities`, `POST /api/interview/sessions/{id}/consent`, `POST /api/interview/sessions/{id}/system-check`, `POST /api/interview/sessions/{id}/begin`, `POST /api/interview/sessions/{id}/transcribe`, `POST /api/interview/sessions/{id}/spoken-answer`, `POST /api/interview/sessions/{id}/hybrid-answer`, `POST /api/interview/sessions/{id}/skip`, `POST /api/interview/sessions/{id}/events`, `POST /api/interview/sessions/{id}/complete`, `POST /api/interview/sessions/{id}/cancel`, `POST /api/interview/sessions/{id}/reassess`, `GET /api/interview/sessions/{id}/report`, `DELETE /api/interview/sessions/{id}`, `POST /api/interview/answer`, `GET /api/interview/history`, `POST /api/career/roadmap`, `GET /api/career/plans`, `PATCH /api/career/tasks/{id}`, `POST /api/knowledge/index`, `GET /api/knowledge/documents`, `POST /api/knowledge/search`, `POST /api/assistant/chat`, `GET/DELETE /api/assistant/history`
+
+---
+
+## Smart Video, Voice & Hybrid Coding Interview Architecture (Phases 22–29)
+
+- **Three Interview Modes & Hybrid Answer Formats:** `Text Interview`, `AI Voice Interview` (audio + Groq Whisper STT), and `AI Proctored Video Interview` (camera, microphone, fullscreen, local MediaPipe FaceDetector, guided 360° room check, and browser monitoring) with question-specific formats (`voice_explanation`, `typed_explanation`, `code_or_algorithm`, `voice_with_code`, `sql_query_with_explanation`, `pseudocode_with_explanation`).
+- **Integrated CodeMirror 6 Editor (`frontend/src/components/CodeEditor.jsx`):** Supports Python, Java, C, C++, JavaScript, SQL, Pseudocode, and Plain Text algorithms with syntax highlighting, line numbers, auto-indentation, bracket matching, undo/redo, clear confirmation, expandable view inside fullscreen, and zero AI completion/hints. Drafts persist locally during recoverable interruptions.
+- **Audio Contamination Safeguards & Controlled Retry:** Enforces strict `Speaking` → `Clearing Audio Buffer` (`350ms` cooldown) → `Ready` → `Listening` → `Processing` transitions, binds capture buffers per question ID, enables browser echo cancellation/noise suppression/auto-gain control, warns with headphone guidance if speaker feedback occurs during TTS playback, flags suspected question echoes (`<= 15` cap pending review), and preserves `original_transcript` alongside `reassessment_history`.
+- **Semantic Evaluation & Non-Executing Code Review (`backend/app/services/interview_evaluator.py`):** Evaluates conceptual meaning, partial credit, alternative valid approaches, complexity, bugs, and edge cases using weighted rubrics without double-counting, using Hugging Face embeddings strictly as supplementary similarity context. Code and SQL undergo read-only static inspection and AI code review only (`reviewed_not_executed`) — arbitrary student code or SQL is never executed on FastAPI or SQLite (an isolated execution container would be required if runtime execution is added later).
+- **Speech-to-Text (`backend/app/ai/groq_stt.py`):** Uses GroqCloud `/v1/audio/transcriptions` with configurable `GROQ_STT_MODEL_ID` (default `whisper-large-v3-turbo`, supporting `webm`, `wav`, `mp3`, `m4a`, `ogg`, `flac`, max `15 MB` per answer) and guaranteed temporary audio cleanup after transcription.
+- **Local Computer Vision (`frontend/src/services/faceMonitor.js`):** Lazy-loads `@mediapipe/tasks-vision` (Apache 2.0) in the browser via WebAssembly/GPU. Zero raw video frames are sent externally, and no facial biometric templates or identities are stored.
+- **Privacy & Monitoring Boundaries:** Explicit student consent is required before audio capture, external transcription, or camera/browser monitoring. Browser-based monitoring (`visibilitychange`, `blur`, `fullscreenchange`, clipboard/track events) is debounced and stored strictly as informational session observations — never reducing technical or communication scores and never claiming to detect external devices or OS shortcuts.
 
 ---
 

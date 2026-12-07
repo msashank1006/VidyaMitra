@@ -197,12 +197,143 @@ def _migration_v5_consumed_widget_tokens(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_v6_video_voice_interviews(conn: sqlite3.Connection) -> None:
+    """Extend interview tables for voice/video modes, consent, system checks, speech analytics, and monitoring events."""
+    sess_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(interview_sessions);").fetchall()
+    }
+    session_additions = (
+        ("interview_mode", "TEXT NOT NULL DEFAULT 'text'"),
+        ("category_label", "TEXT NOT NULL DEFAULT 'technical'"),
+        ("lifecycle_status", "TEXT NOT NULL DEFAULT 'in_progress' CHECK (lifecycle_status IN ('created', 'pre_check', 'ready', 'in_progress', 'processing', 'completed', 'interrupted', 'cancelled', 'failed'))"),
+        ("duration_minutes", "INTEGER NOT NULL DEFAULT 15"),
+        ("language", "TEXT NOT NULL DEFAULT 'en'"),
+        ("use_resume", "INTEGER NOT NULL DEFAULT 0"),
+        ("job_description", "TEXT NOT NULL DEFAULT ''"),
+        ("config_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("consent_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("consent_accepted_at", "TEXT"),
+        ("system_check_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("room_check_status", "TEXT NOT NULL DEFAULT 'not_started'"),
+        ("started_at", "TEXT"),
+        ("ended_at", "TEXT"),
+        ("final_report_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("evaluation_status", "TEXT NOT NULL DEFAULT 'pending'"),
+        ("rubric_version", "TEXT NOT NULL DEFAULT 'v2'"),
+    )
+    for col_name, col_def in session_additions:
+        if col_name not in sess_cols:
+            conn.execute(f"ALTER TABLE interview_sessions ADD COLUMN {col_name} {col_def};")
+
+    ans_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(interview_answers);").fetchall()
+    }
+    answer_additions = (
+        ("transcript_text", "TEXT NOT NULL DEFAULT ''"),
+        ("audio_metadata_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("speech_metrics_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("is_skipped", "INTEGER NOT NULL DEFAULT 0"),
+        ("reassessment_requested", "INTEGER NOT NULL DEFAULT 0"),
+        ("answered_at", "TEXT"),
+    )
+    for col_name, col_def in answer_additions:
+        if col_name not in ans_cols:
+            conn.execute(f"ALTER TABLE interview_answers ADD COLUMN {col_name} {col_def};")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS interview_monitoring_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_uid TEXT NOT NULL UNIQUE,
+            session_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            event_type TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning')),
+            question_number INTEGER,
+            duration_ms INTEGER,
+            metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
+            occurred_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (session_id, user_id) REFERENCES interview_sessions (id, user_id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_interview_events_session_user ON interview_monitoring_events (session_id, user_id);"
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_interview_events_owner_insert
+        BEFORE INSERT ON interview_monitoring_events
+        FOR EACH ROW
+        WHEN NOT EXISTS (
+            SELECT 1 FROM interview_sessions WHERE id = NEW.session_id AND user_id = NEW.user_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed: interview_monitoring_events ownership mismatch');
+        END;
+        """
+    )
+
+
+def _migration_v7_student_avatar(conn: sqlite3.Connection) -> None:
+    """Add profile picture metadata columns to student_profiles."""
+    existing_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(student_profiles);").fetchall()
+    }
+    if "avatar_filename" not in existing_cols:
+        conn.execute("ALTER TABLE student_profiles ADD COLUMN avatar_filename TEXT NOT NULL DEFAULT '';")
+    if "avatar_updated_at" not in existing_cols:
+        conn.execute("ALTER TABLE student_profiles ADD COLUMN avatar_updated_at TEXT;")
+
+
+def _migration_v8_hybrid_semantic_interviews(conn: sqlite3.Connection) -> None:
+    """Extend interview_answers for hybrid coding formats, concept/code evaluations, transcript integrity, and reassessment history."""
+    ans_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(interview_answers);").fetchall()
+    }
+    answer_additions = (
+        ("answer_format", "TEXT NOT NULL DEFAULT 'voice_explanation'"),
+        ("typed_answer", "TEXT NOT NULL DEFAULT ''"),
+        ("submitted_code", "TEXT NOT NULL DEFAULT ''"),
+        ("programming_language", "TEXT NOT NULL DEFAULT ''"),
+        ("original_transcript", "TEXT NOT NULL DEFAULT ''"),
+        ("technical_evaluation_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("code_evaluation_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("transcription_quality_flags_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("reassessment_history_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("scoring_rubric_version", "TEXT NOT NULL DEFAULT 'v3-semantic-hybrid'"),
+    )
+    for col_name, col_def in answer_additions:
+        if col_name not in ans_cols:
+            conn.execute(f"ALTER TABLE interview_answers ADD COLUMN {col_name} {col_def};")
+
+    # Backfill original_transcript on historical rows without modifying transcripts or scores
+    conn.execute(
+        """
+        UPDATE interview_answers
+        SET original_transcript = CASE
+            WHEN COALESCE(transcript_text, '') != '' THEN transcript_text
+            ELSE user_answer
+        END
+        WHERE original_transcript = '' AND (COALESCE(transcript_text, '') != '' OR COALESCE(user_answer, '') != '');
+        """
+    )
+
+
 MIGRATIONS: Tuple[Tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "initial_vidyamitra_schema", _migration_v1_initial_schema),
     (2, "enforce_ownership_and_json_constraints", _migration_v2_ownership_and_json_constraints),
     (3, "auth_sessions_reset_and_rate_limits", _migration_v3_auth_and_sessions),
     (4, "extended_student_profile_fields", _migration_v4_extended_student_profile),
     (5, "consumed_widget_tokens_replay_guard", _migration_v5_consumed_widget_tokens),
+    (6, "video_voice_interview_system", _migration_v6_video_voice_interviews),
+    (7, "student_avatar_metadata", _migration_v7_student_avatar),
+    (8, "hybrid_semantic_interviews", _migration_v8_hybrid_semantic_interviews),
 )
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import {
   confirmOtpDispatched,
@@ -193,7 +194,11 @@ export default function OtpVerificationPage() {
   return (
     <div className="auth-container">
       <AuroraWaveBackdrop variant="auth" />
-      <div className="auth-card">
+      <div className="auth-card" style={{ borderTopColor: 'var(--neon-cyan)' }}>
+        <span className="badge badge-info" style={{ marginBottom: '0.65rem' }}>
+          <ShieldCheck size={14} />
+          <span>SMS Security Verification</span>
+        </span>
         <h1 style={{ fontSize: '1.5rem', marginBottom: '0.35rem' }}>Mobile SMS OTP Verification</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1rem' }}>
           Enter the 6-digit verification code sent to{' '}

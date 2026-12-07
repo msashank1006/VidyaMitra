@@ -1,10 +1,18 @@
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from app.services.security import mask_mobile_number
 
 ALLOWED_SCORE_SCALES = ("cgpa_10", "percentage_100", "gpa_4")
 ALLOWED_EXPERIENCE_LEVELS = ("", "fresher", "student", "0-1_years", "1-3_years", "3+_years")
+
+
+def build_avatar_url(avatar_filename: str, avatar_updated_at: Optional[str] = None) -> str:
+    """Return authenticated avatar retrieval URL with cache-busting timestamp when present."""
+    if not avatar_filename:
+        return ""
+    ver = quote(str(avatar_updated_at or "1"), safe="")
+    return f"/api/profile/avatar?v={ver}"
 
 
 class ProfileValidationError(ValueError):
@@ -117,6 +125,8 @@ def format_profile_response(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "github_url": profile.get("github_url", ""),
         "linkedin_url": profile.get("linkedin_url", ""),
         "portfolio_url": profile.get("portfolio_url", ""),
+        "avatar_url": build_avatar_url(profile.get("avatar_filename", ""), profile.get("avatar_updated_at")),
+        "avatar_updated_at": profile.get("avatar_updated_at"),
         "skills": skills,
         "completion": completion,
         "updated_at": profile.get("updated_at", ""),

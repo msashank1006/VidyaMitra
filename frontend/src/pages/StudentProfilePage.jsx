@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Plus, Trash2, RefreshCw } from 'lucide-react';
+import { Camera, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import AutocompleteInput from '../components/AutocompleteInput';
 import { CardGridSkeleton } from '../components/LoadingSkeleton';
+import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import PageHeader from '../components/PageHeader';
+import { AvatarUploadModal, ProfileAvatar } from '../components/ProfileAvatar';
 import { useAuth } from '../context/AuthContext';
 import {
   BRANCHES,
@@ -13,7 +15,7 @@ import {
   TARGET_ROLES,
   TECHNICAL_SKILLS,
 } from '../data/profileSuggestions';
-import { addSkill, deleteSkill, getProfile, updateProfile } from '../services/api';
+import { addSkill, deleteProfileAvatar, deleteSkill, getProfile, updateProfile } from '../services/api';
 
 const EMPTY_FORM = {
   full_name: '',
@@ -38,10 +40,11 @@ const EMPTY_FORM = {
 };
 
 export default function StudentProfilePage() {
-  const { restoreSession } = useAuth();
+  const { user, restoreSession, updateUserAvatar } = useAuth();
   const [form, setForm] = useState(EMPTY_FORM);
-  const [readOnlyMeta, setReadOnlyMeta] = useState({ email: '', mobile_masked: '' });
+  const [readOnlyMeta, setReadOnlyMeta] = useState({ email: '', mobile_masked: '', avatar_url: '' });
   const [skills, setSkills] = useState([]);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [completion, setCompletion] = useState({
     percentage: 0,
     completed_fields: 0,
@@ -83,6 +86,7 @@ export default function StudentProfilePage() {
     setReadOnlyMeta({
       email: data.email || '',
       mobile_masked: data.mobile_masked || '',
+      avatar_url: data.avatar_url || '',
     });
     setSkills(data.skills || []);
     setCompletion(
@@ -210,18 +214,91 @@ export default function StudentProfilePage() {
     );
   }
 
+  const handleQuickRemoveAvatar = async () => {
+    if (skillBusy || saving) return;
+    setError('');
+    setSuccess('');
+    try {
+      const updated = await deleteProfileAvatar();
+      setReadOnlyMeta((prev) => ({ ...prev, avatar_url: updated?.avatar_url || '' }));
+      updateUserAvatar(updated?.avatar_url || '');
+      setSuccess('Profile picture removed. Default initials avatar restored.');
+    } catch (err) {
+      setError(err.message || 'Unable to remove profile picture.');
+    }
+  };
+
   return (
     <div>
-      <PageHeader
-        title="Student Profile"
-        subtitle="Manage your personal, academic, and career details."
-        action={
-          <button type="button" className="btn btn-secondary" onClick={loadProfile} disabled={saving}>
-            <RefreshCw size={16} />
-            <span>Refresh</span>
-          </button>
-        }
-      />
+      {/* Midnight Aurora Profile Cover Banner */}
+      <section className="profile-cover-card" aria-label="Student Profile Header">
+        <div className="profile-cover-banner">
+          <AuroraWaveBackdrop variant="banner" />
+          <div className="profile-cover-hero-row">
+            <button
+              type="button"
+              className="profile-avatar-edit-btn"
+              onClick={() => setAvatarModalOpen(true)}
+              aria-label="Change profile picture"
+              title="Change profile picture"
+            >
+              <ProfileAvatar
+                name={form.full_name || user?.full_name || 'Student'}
+                avatarUrl={readOnlyMeta.avatar_url || user?.avatar_url || ''}
+                size={96}
+              />
+              <span className="profile-avatar-cam-badge" aria-hidden="true">
+                <Camera size={14} />
+              </span>
+            </button>
+
+            <div className="profile-cover-hero-info">
+              <h1 className="profile-cover-name">
+                {form.full_name || user?.full_name || 'Student Profile'}
+              </h1>
+              <div className="profile-cover-badges">
+                <span className="badge badge-aurora-purple">
+                  {form.target_role || 'Target role not set yet'}
+                </span>
+                <span className="badge badge-aurora-cyan">
+                  {completion.percentage}% Complete
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="profile-cover-actions-bar">
+          <div className="profile-cover-meta">
+            <span>{readOnlyMeta.email || user?.email || 'Verified Student Account'}</span>
+            {readOnlyMeta.mobile_masked && <span>• {readOnlyMeta.mobile_masked}</span>}
+          </div>
+
+          <div className="profile-cover-actions">
+            <button type="button" className="btn btn-primary" onClick={() => setAvatarModalOpen(true)}>
+              <Camera size={15} />
+              <span>Change Photo</span>
+            </button>
+            {(readOnlyMeta.avatar_url || user?.avatar_url) && (
+              <button type="button" className="btn btn-secondary" onClick={handleQuickRemoveAvatar}>
+                <Trash2 size={15} />
+                <span>Remove Photo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => document.getElementById('prof-name')?.focus()}
+            >
+              Edit Profile
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={loadProfile} disabled={saving}>
+              <RefreshCw size={15} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Profile Completion Card */}
       <div className="card card-pastel-lavender" style={{ marginBottom: '1.25rem' }}>
@@ -266,8 +343,9 @@ export default function StudentProfilePage() {
         </div>
       )}
 
-      <form onSubmit={handleSaveProfile} className="card" style={{ marginBottom: '1.5rem' }}>
-        <h2 className="card-title">Personal Information</h2>
+      <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginBottom: '1.5rem' }}>
+        <div className="card card-pastel-sky">
+          <h2 className="card-title">Personal Information</h2>
         <div className="grid-3">
           <div className="form-group">
             <label className="form-label" htmlFor="prof-name">Full Name</label>
@@ -329,8 +407,10 @@ export default function StudentProfilePage() {
             onChange={handleChange}
           />
         </div>
+        </div>
 
-        <h2 className="card-title" style={{ marginTop: '1.25rem' }}>Academic Information</h2>
+        <div className="card card-pastel-lavender">
+          <h2 className="card-title">Academic Information</h2>
         <div className="grid-3">
           <div className="form-group">
             <label className="form-label" htmlFor="prof-college">College / University</label>
@@ -423,8 +503,10 @@ export default function StudentProfilePage() {
             </select>
           </div>
         </div>
+        </div>
 
-        <h2 className="card-title" style={{ marginTop: '1.25rem' }}>Career Information &amp; Links</h2>
+        <div className="card card-pastel-mint">
+          <h2 className="card-title">Career Information &amp; Links</h2>
         <div className="grid-2">
           <div className="form-group">
             <label className="form-label" htmlFor="prof-role">Target Job Role</label>
@@ -533,13 +615,16 @@ export default function StudentProfilePage() {
           </div>
         </div>
 
-        <button type="submit" className="btn btn-primary" disabled={saving}>
-          {saving ? 'Saving Profile...' : 'Save Profile'}
-        </button>
+        <div>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? 'Saving Profile...' : 'Save Profile'}
+          </button>
+        </div>
+        </div>
       </form>
 
       {/* Skills Section */}
-      <div className="card">
+      <div className="card card-pastel-peach">
         <h2 className="card-title">Skills ({skills.length})</h2>
         <form
           onSubmit={handleAddSkill}
@@ -609,6 +694,19 @@ export default function StudentProfilePage() {
           </div>
         )}
       </div>
+
+      <AvatarUploadModal
+        isOpen={avatarModalOpen}
+        onClose={() => setAvatarModalOpen(false)}
+        currentAvatarUrl={readOnlyMeta.avatar_url || user?.avatar_url || ''}
+        name={form.full_name || user?.full_name || 'Student'}
+        onAvatarUpdated={(updatedProfile) => {
+          const nextUrl = updatedProfile?.avatar_url || '';
+          setReadOnlyMeta((prev) => ({ ...prev, avatar_url: nextUrl }));
+          updateUserAvatar(nextUrl);
+          setSuccess(nextUrl ? 'Profile picture updated successfully.' : 'Profile picture removed.');
+        }}
+      />
     </div>
   );
 }

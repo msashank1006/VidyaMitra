@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UploadCloud, FileText, Trash2, Eye, Sparkles } from 'lucide-react';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import { TrendLineChart } from '../components/charts/AnalyticsCharts';
 import { SkeletonBlock } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import {
   analyzeResume,
   deleteResume,
@@ -132,9 +132,16 @@ export default function ResumeEvaluatorPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="Resume Evaluator"
-        subtitle="Upload your PDF or DOCX resume (max 5 MB) to extract text and manage versions."
+        subtitle="Upload your PDF or DOCX resume (max 5 MB) for structured rubric evaluation and ATS readability feedback."
+        badge="AI Resume Scanner"
+        theme="purple"
+        illustration="resume"
+        stats={[
+          { label: 'Uploaded Resumes', value: resumes.length },
+          { label: 'Evaluations', value: reports.length },
+        ]}
       />
 
       {success && (
@@ -150,7 +157,7 @@ export default function ResumeEvaluatorPage() {
       )}
 
       <div className="grid-2" style={{ marginBottom: '1.5rem' }}>
-        <div className="card">
+        <div className="card card-pastel-lavender">
           <h2 className="card-title">Upload Resume (PDF / DOCX)</h2>
           <div
             onDragOver={(e) => {
@@ -200,7 +207,7 @@ export default function ResumeEvaluatorPage() {
           </button>
         </div>
 
-        <div className="card">
+        <div className="card card-pastel-mint">
           <h2 className="card-title">Uploaded Resumes ({resumes.length})</h2>
           <div className="form-group">
             <label className="form-label" htmlFor="eval-target-role">Target Job Role for AI Evaluation</label>
@@ -301,7 +308,7 @@ export default function ResumeEvaluatorPage() {
       )}
 
       {activePreview && (
-        <div className="card">
+        <div className="card card-pastel-sky">
           <h2 className="card-title">Extracted Text Preview: {activePreview.original_filename}</h2>
           <pre
             style={{

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, UserPlus } from 'lucide-react';
 import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import {
   confirmOtpDispatched,
@@ -184,14 +184,36 @@ export default function RegisterPage() {
     }
   };
 
+  const getPasswordStrength = (pw) => {
+    if (!pw) return { label: '', pct: 0, color: 'var(--border-color)' };
+    let score = 0;
+    if (pw.length >= 12) score += 40;
+    else if (pw.length >= 8) score += 20;
+    if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 20;
+    if (/\d/.test(pw)) score += 20;
+    if (/[^A-Za-z0-9]/.test(pw)) score += 20;
+    if (score >= 80) return { label: 'Strong', pct: 100, color: 'var(--emerald-green)' };
+    if (score >= 50) return { label: 'Good', pct: 65, color: 'var(--neon-cyan)' };
+    return { label: 'Needs 12+ chars', pct: 32, color: 'var(--coral-orange)' };
+  };
+  const strength = getPasswordStrength(formData.password);
+
   return (
     <div className="auth-container">
       <AuroraWaveBackdrop variant="auth" />
-      <div className="auth-card" style={{ maxWidth: '510px' }}>
-        <h1 style={{ fontSize: '1.55rem', marginBottom: '0.35rem' }}>Create Your Account</h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1.25rem' }}>
-          Register to access resume evaluation, skill gap analysis, and career planning.
-        </p>
+      <div className="auth-card" style={{ maxWidth: '540px', padding: 0, overflow: 'hidden' }}>
+        <div style={{ background: 'linear-gradient(125deg, var(--royal-indigo), var(--electric-purple), #155E75)', padding: '1.35rem 1.85rem', color: '#ffffff' }}>
+          <span className="welcome-kicker" style={{ marginBottom: '0.45rem' }}>
+            <UserPlus size={13} />
+            <span>Student Onboarding</span>
+          </span>
+          <h1 style={{ fontSize: '1.55rem', color: '#ffffff', marginBottom: '0.25rem' }}>Create Your Account</h1>
+          <p style={{ color: 'var(--soft-lavender)', fontSize: '0.88rem', margin: 0 }}>
+            Register to unlock resume evaluation, skill gap analysis, and AI mock interviews.
+          </p>
+        </div>
+
+        <div style={{ padding: '1.75rem 1.85rem' }}>
 
         {error && (
           <div role="alert" className="alert-banner alert-error">
@@ -310,6 +332,18 @@ export default function RegisterPage() {
             </div>
           </div>
 
+          {formData.password && (
+            <div style={{ marginBottom: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', marginBottom: '0.25rem', color: 'var(--text-secondary)' }}>
+                <span>Password Strength</span>
+                <strong style={{ color: strength.color }}>{strength.label}</strong>
+              </div>
+              <div className="progress-track" style={{ height: '6px' }}>
+                <div style={{ width: `${strength.pct}%`, height: '100%', background: strength.color, transition: 'width 200ms ease' }} />
+              </div>
+            </div>
+          )}
+
           {isWidgetMode && (
             <div className="form-group">
               <div
@@ -335,6 +369,7 @@ export default function RegisterPage() {
             Login
           </Link>
         </p>
+        </div>
       </div>
     </div>
   );

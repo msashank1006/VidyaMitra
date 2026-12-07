@@ -94,11 +94,11 @@ export default function LandingPage() {
       </section>
 
       <section style={{ maxWidth: '1180px', margin: '0 auto', padding: '3.5rem 1.5rem' }}>
-        <div style={{ textAlign: 'center', marginBottom: '2.25rem' }}>
-          <h2 style={{ fontSize: '1.8rem', marginBottom: '0.5rem' }}>
+        <div className="landing-section-header">
+          <h2 className="landing-section-title">
             Everything You Need to Prepare with Clarity
           </h2>
-          <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
+          <p className="landing-section-subtitle">
             Built with React, FastAPI, SQLite, GroqCloud, Hugging Face Embeddings, and ChromaDB.
           </p>
         </div>

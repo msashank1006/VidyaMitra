@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import AutocompleteInput from '../components/AutocompleteInput';
 import { CategoryBarChart, CHART_COLORS } from '../components/charts/AnalyticsCharts';
 import { SkeletonBlock } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import { TARGET_ROLES } from '../data/profileSuggestions';
 import { generateCareerRoadmap, listCareerPlans } from '../services/api';
 
@@ -43,9 +43,13 @@ export default function CareerPlannerPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="Career Planner"
         subtitle="Generate a personalized career and placement roadmap from your profile, skills, and goals."
+        badge="Career Journey"
+        theme="indigo"
+        illustration="planner"
+        stats={[{ label: 'Saved Plans', value: plans.length }]}
       />
 
       {error && (
@@ -55,7 +59,7 @@ export default function CareerPlannerPage() {
       )}
 
       <div className="grid-2">
-        <form onSubmit={handleGenerate} className="card">
+        <form onSubmit={handleGenerate} className="card card-pastel-lavender">
           <h2 className="card-title">Roadmap Inputs</h2>
           <div className="form-group">
             <label className="form-label" htmlFor="cp-role">Target Career Role</label>
@@ -83,7 +87,7 @@ export default function CareerPlannerPage() {
           </button>
         </form>
 
-        <div className="card">
+        <div className="card card-pastel-mint">
           <h2 className="card-title">Saved Career Plans ({plans.length})</h2>
           {loading ? (
             <div role="status" aria-label="Loading plans" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>

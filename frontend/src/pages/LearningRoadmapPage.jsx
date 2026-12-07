@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import {
   CategoryBarChart,
   CHART_COLORS,
@@ -8,7 +9,6 @@ import {
 } from '../components/charts/AnalyticsCharts';
 import FormattedContent from '../components/FormattedContent';
 import { CardGridSkeleton } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import { listCareerPlans, toggleLearningTask } from '../services/api';
 
 export default function LearningRoadmapPage() {
@@ -47,7 +47,7 @@ export default function LearningRoadmapPage() {
   if (loading) {
     return (
       <div>
-        <PageHeader title="Learning Roadmap" subtitle="Loading roadmap..." />
+        <AuroraPageHeader title="Learning Roadmap" subtitle="Loading roadmap..." badge="Roadmap" theme="cyan" illustration="roadmap" />
         <CardGridSkeleton count={3} height="180px" />
       </div>
     );
@@ -56,12 +56,15 @@ export default function LearningRoadmapPage() {
   if (!plan) {
     return (
       <div>
-        <PageHeader
+        <AuroraPageHeader
           title="Learning Roadmap"
           subtitle="Generate a personalized plan in Career Planner to track milestones."
+          badge="Roadmap"
+          theme="cyan"
+          illustration="roadmap"
           action={<Link to="/career-planner" className="btn btn-primary">Create Plan</Link>}
         />
-        <div className="card">No learning roadmap generated yet.</div>
+        <div className="card card-pastel-sky">No learning roadmap generated yet.</div>
       </div>
     );
   }
@@ -99,10 +102,13 @@ export default function LearningRoadmapPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title={`Roadmap: ${plan.recommended_role}`}
         subtitle={`${plan.timeframe} • ${plan.completion_percentage}% completed • ${plan.reason}`}
-        action={<Link to="/career-planner" className="btn btn-secondary">All Plans</Link>}
+        badge="Learning Milestones"
+        theme="cyan"
+        illustration="roadmap"
+        action={<Link to="/career-planner" className="btn btn-aurora-outline">All Plans</Link>}
       />
 
       {error && (
@@ -138,7 +144,7 @@ export default function LearningRoadmapPage() {
       </div>
 
       {weeklyMilestones.length > 0 && (
-        <div className="card" style={{ marginBottom: '1.25rem' }}>
+        <div className="card card-pastel-sky" style={{ marginBottom: '1.25rem' }}>
           <h2 className="card-title">Visual Learning Roadmap Timeline</h2>
           <div className="roadmap-timeline">
             {weeklyMilestones.map((ms, idx) => {
@@ -176,7 +182,7 @@ export default function LearningRoadmapPage() {
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: '1.25rem' }}>
+      <div className="card card-pastel-lavender" style={{ marginBottom: '1.25rem' }}>
         <h2 className="card-title">Interactive Milestones ({plan.completion_percentage}%)</h2>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
           {plan.tasks.map((t) => (
@@ -215,7 +221,7 @@ export default function LearningRoadmapPage() {
       </div>
 
       <div className="grid-2">
-        <div className="card">
+        <div className="card card-pastel-mint">
           <h2 className="card-title">Suggested Projects &amp; DSA Schedule</h2>
           <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
             {(rm?.suggested_projects || []).map((p, i) => (
@@ -226,7 +232,7 @@ export default function LearningRoadmapPage() {
             ))}
           </ul>
         </div>
-        <div className="card">
+        <div className="card card-pastel-amber">
           <h2 className="card-title">Interview &amp; Placement Prep</h2>
           <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
             {(rm?.interview_prep || []).map((ip, i) => (

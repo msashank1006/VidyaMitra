@@ -48,12 +48,12 @@ def test_initialize_creates_file_and_all_12_tables(tmp_path):
     version = initialize_database(str(db_file))
 
     assert db_file.exists()
-    assert version == 5
-    assert get_schema_version(str(db_file)) == 5
+    assert version == 8
+    assert get_schema_version(str(db_file)) == 8
 
     health = check_database_health(str(db_file))
     assert health["ready"] is True
-    assert health["schema_version"] == 5
+    assert health["schema_version"] == 8
     assert health["missing_tables"] == []
 
     with db_connection(str(db_file)) as conn:
@@ -78,8 +78,8 @@ def test_repeatable_initialization_preserves_existing_records(tmp_path):
     )
 
     # Re-run initialization repeatedly
-    assert initialize_database(str(db_file)) == 5
-    assert initialize_database(str(db_file)) == 5
+    assert initialize_database(str(db_file)) == 8
+    assert initialize_database(str(db_file)) == 8
 
     user = get_user_by_id(user_id, db_path=str(db_file))
     assert user is not None
@@ -320,7 +320,7 @@ def test_failed_migration_rolls_back_atomically(tmp_path, monkeypatch):
         migrations_mod.initialize_database(db_file)
 
     # Verify rollback: partial table gone, schema version unchanged, existing data intact
-    assert get_schema_version(db_file) == 5
+    assert get_schema_version(db_file) == 8
     assert get_user_by_id(uid, db_path=db_file)["email"] == "keep@example.com"
     with db_connection(db_file) as conn:
         exists = conn.execute(

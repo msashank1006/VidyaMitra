@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { KeyRound } from 'lucide-react';
 import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import {
   confirmOtpDispatched,
@@ -164,7 +165,11 @@ export default function ForgotPasswordPage() {
   return (
     <div className="auth-container">
       <AuroraWaveBackdrop variant="auth" />
-      <div className="auth-card">
+      <div className="auth-card" style={{ borderTopColor: 'var(--electric-blue)' }}>
+        <span className="badge badge-info" style={{ marginBottom: '0.65rem' }}>
+          <KeyRound size={14} />
+          <span>Account Recovery</span>
+        </span>
         <h1 style={{ fontSize: '1.55rem', marginBottom: '0.35rem' }}>Forgot Password</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1.25rem' }}>
           Enter your registered email address to receive a recovery OTP on your verified mobile number.

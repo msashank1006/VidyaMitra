@@ -235,6 +235,34 @@ export async function deleteSkill(skillId) {
   });
 }
 
+export function resolveAvatarSrc(avatarUrl) {
+  if (!avatarUrl) return '';
+  if (avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://') || avatarUrl.startsWith('blob:')) {
+    return avatarUrl;
+  }
+  if (avatarUrl.startsWith('/api/')) {
+    return `${API_BASE_URL}${avatarUrl.slice(4)}`;
+  }
+  return avatarUrl;
+}
+
+export async function uploadProfileAvatar({ file, offsetX = 0, offsetY = 0, zoom = 1 }) {
+  const formData = new FormData();
+  formData.append('avatar', file);
+  formData.append('offset_x', String(offsetX));
+  formData.append('offset_y', String(offsetY));
+  formData.append('zoom', String(zoom));
+  return apiRequest('/profile/avatar', {
+    method: 'POST',
+    body: formData,
+    timeoutMs: 25000,
+  });
+}
+
+export async function deleteProfileAvatar() {
+  return apiRequest('/profile/avatar', { method: 'DELETE' });
+}
+
 export async function getDashboard() {
   return apiRequest('/dashboard', { method: 'GET' });
 }
@@ -305,7 +333,22 @@ export async function clearChatHistory() {
   return apiRequest('/assistant/history', { method: 'DELETE' });
 }
 
-export async function startInterview({ jobRole, interviewType, difficulty, numQuestions = 3 }) {
+export async function getInterviewCapabilities() {
+  return apiRequest('/interview/capabilities', { method: 'GET' });
+}
+
+export async function startInterview({
+  jobRole,
+  interviewType,
+  difficulty,
+  numQuestions = 3,
+  interviewMode = 'text',
+  durationMinutes = 15,
+  language = 'en',
+  useResume = false,
+  jobDescription = '',
+  enableFollowup = false,
+}) {
   return apiRequest('/interview/start', {
     method: 'POST',
     timeoutMs: 35000,
@@ -314,11 +357,133 @@ export async function startInterview({ jobRole, interviewType, difficulty, numQu
       interview_type: interviewType,
       difficulty,
       num_questions: numQuestions,
+      interview_mode: interviewMode,
+      duration_minutes: durationMinutes,
+      language,
+      use_resume: useResume,
+      job_description: jobDescription,
+      enable_followup: enableFollowup,
     }),
   });
 }
 
-export async function submitInterviewAnswer({ sessionId, questionNumber, userAnswer }) {
+export async function submitInterviewConsent(sessionId, consentPayload) {
+  return apiRequest(`/interview/sessions/${sessionId}/consent`, {
+    method: 'POST',
+    body: JSON.stringify(consentPayload),
+  });
+}
+
+export async function submitSystemCheck(sessionId, checkPayload) {
+  return apiRequest(`/interview/sessions/${sessionId}/system-check`, {
+    method: 'POST',
+    body: JSON.stringify(checkPayload),
+  });
+}
+
+export async function beginInterviewSession(sessionId) {
+  return apiRequest(`/interview/sessions/${sessionId}/begin`, {
+    method: 'POST',
+  });
+}
+
+export async function transcribeInterviewAudio(sessionId, questionNumber, audioBlob, filename = 'answer.webm') {
+  const formData = new FormData();
+  formData.append('question_number', String(questionNumber));
+  formData.append('audio', audioBlob, filename);
+  return apiRequest(`/interview/sessions/${sessionId}/transcribe`, {
+    method: 'POST',
+    body: formData,
+    timeoutMs: 50000,
+  });
+}
+
+export async function submitSpokenAnswer(sessionId, payload) {
+  return apiRequest(`/interview/sessions/${sessionId}/spoken-answer`, {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitHybridAnswer(sessionId, payload) {
+  return apiRequest(`/interview/sessions/${sessionId}/hybrid-answer`, {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function skipInterviewQuestion(sessionId, questionNumber, reason = 'skipped_by_candidate') {
+  return apiRequest(`/interview/sessions/${sessionId}/skip`, {
+    method: 'POST',
+    body: JSON.stringify({ question_number: questionNumber, reason }),
+  });
+}
+
+export async function recordInterviewEvents(sessionId, events) {
+  return apiRequest(`/interview/sessions/${sessionId}/events`, {
+    method: 'POST',
+    body: JSON.stringify({ events }),
+  });
+}
+
+export async function completeInterviewSession(sessionId) {
+  return apiRequest(`/interview/sessions/${sessionId}/complete`, {
+    method: 'POST',
+    timeoutMs: 35000,
+  });
+}
+
+export async function cancelInterviewSession(sessionId) {
+  return apiRequest(`/interview/sessions/${sessionId}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export async function reassessInterviewTranscript(
+  sessionId,
+  questionNumber,
+  correctedTranscript,
+  note,
+  submittedCode = null,
+  programmingLanguage = null
+) {
+  const payload = {
+    question_number: questionNumber,
+    corrected_transcript: correctedTranscript,
+    note,
+  };
+  if (submittedCode !== null && submittedCode !== undefined) {
+    payload.submitted_code = submittedCode;
+  }
+  if (programmingLanguage !== null && programmingLanguage !== undefined) {
+    payload.programming_language = programmingLanguage;
+  }
+  return apiRequest(`/interview/sessions/${sessionId}/reassess`, {
+    method: 'POST',
+    timeoutMs: 35000,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getInterviewReport(sessionId) {
+  return apiRequest(`/interview/sessions/${sessionId}/report`, { method: 'GET' });
+}
+
+export async function deleteInterviewSession(sessionId) {
+  return apiRequest(`/interview/sessions/${sessionId}`, { method: 'DELETE' });
+}
+
+export async function submitInterviewAnswer({
+  sessionId,
+  questionNumber,
+  userAnswer,
+  answerFormat = null,
+  typedAnswer = '',
+  submittedCode = '',
+  programmingLanguage = '',
+}) {
   return apiRequest('/interview/answer', {
     method: 'POST',
     timeoutMs: 35000,
@@ -326,6 +491,10 @@ export async function submitInterviewAnswer({ sessionId, questionNumber, userAns
       session_id: sessionId,
       question_number: questionNumber,
       user_answer: userAnswer,
+      answer_format: answerFormat,
+      typed_answer: typedAnswer,
+      submitted_code: submittedCode,
+      programming_language: programmingLanguage,
     }),
   });
 }

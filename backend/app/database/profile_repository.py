@@ -62,6 +62,60 @@ def get_full_profile(user_id: int, db_path: Optional[str] = None) -> Dict[str, A
     }
 
 
+def get_user_avatar_meta(user_id: int, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Return avatar_filename and avatar_updated_at for user_id."""
+    with db_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT avatar_filename, avatar_updated_at FROM student_profiles WHERE user_id = ?;",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return {"avatar_filename": "", "avatar_updated_at": None}
+        return {
+            "avatar_filename": row["avatar_filename"] or "",
+            "avatar_updated_at": row["avatar_updated_at"],
+        }
+
+
+def update_user_avatar(
+    user_id: int, avatar_filename: str, db_path: Optional[str] = None
+) -> Dict[str, Any]:
+    """Atomically store or clear user's avatar_filename and return previous filename + timestamp."""
+    now = _utc_now_iso()
+    with db_transaction(db_path) as conn:
+        row = conn.execute(
+            "SELECT avatar_filename FROM student_profiles WHERE user_id = ?;",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO student_profiles (
+                    user_id, education, target_role, career_interests,
+                    available_hours_per_week, bio, avatar_filename, avatar_updated_at,
+                    created_at, updated_at
+                ) VALUES (?, '', '', '', 0, '', ?, ?, ?, ?);
+                """,
+                (user_id, avatar_filename, now if avatar_filename else None, now, now),
+            )
+            previous_filename = ""
+        else:
+            previous_filename = row["avatar_filename"] or ""
+            conn.execute(
+                """
+                UPDATE student_profiles
+                SET avatar_filename = ?, avatar_updated_at = ?, updated_at = ?
+                WHERE user_id = ?;
+                """,
+                (avatar_filename, now if avatar_filename else None, now, user_id),
+            )
+    return {
+        "previous_filename": previous_filename,
+        "avatar_filename": avatar_filename,
+        "avatar_updated_at": now if avatar_filename else None,
+    }
+
+
 def update_student_profile_fields(
     user_id: int,
     full_name: Optional[str],

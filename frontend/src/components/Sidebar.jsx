@@ -1,17 +1,20 @@
 import { NavLink } from 'react-router-dom';
 import {
-  LayoutDashboard,
-  User,
-  FileUp,
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  EyeOff,
   FileCheck2,
-  Target,
+  FileUp,
+  LayoutDashboard,
+  Map,
   MessageSquareCode,
   Mic,
-  Compass,
-  Map,
-  Bot,
-  TrendingUp,
   Settings,
+  Target,
+  TrendingUp,
+  User,
 } from 'lucide-react';
 
 const navGroups = [
@@ -49,7 +52,15 @@ const navGroups = [
   },
 ];
 
-export default function Sidebar({ isOpen, onClose }) {
+export default function Sidebar({
+  isOpen,
+  mode = 'expanded',
+  onChangeMode,
+  onClose,
+}) {
+  const isCollapsed = mode === 'collapsed';
+  const isHidden = mode === 'hidden';
+
   return (
     <>
       <div
@@ -57,7 +68,39 @@ export default function Sidebar({ isOpen, onClose }) {
         onClick={onClose}
         aria-hidden="true"
       />
-      <aside className={`sidebar ${isOpen ? 'open' : ''}`} aria-label="Workspace navigation">
+      <aside
+        className={`sidebar ${isOpen ? 'open' : ''}`}
+        data-sidebar-mode={mode}
+        aria-label="Workspace navigation"
+        aria-hidden={isHidden && !isOpen ? 'true' : undefined}
+      >
+        <div className="sidebar-controls-row">
+          <button
+            type="button"
+            className="sidebar-mini-btn"
+            onClick={() => onChangeMode?.(isCollapsed ? 'expanded' : 'collapsed')}
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={isCollapsed ? 'Expand sidebar' : 'Collapse to icon rail'}
+          >
+            {isCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+            {!isCollapsed && <span>Collapse</span>}
+          </button>
+
+          {!isCollapsed && (
+            <button
+              type="button"
+              className="sidebar-mini-btn"
+              onClick={() => onChangeMode?.('hidden')}
+              aria-label="Hide sidebar"
+              title="Hide sidebar"
+            >
+              <EyeOff size={14} />
+              <span>Hide</span>
+            </button>
+          )}
+        </div>
+
         {navGroups.map((group) => (
           <div key={group.label}>
             <div className="sidebar-section-label">{group.label}</div>
@@ -68,12 +111,14 @@ export default function Sidebar({ isOpen, onClose }) {
                   key={item.to}
                   to={item.to}
                   onClick={onClose}
+                  title={isCollapsed ? item.label : undefined}
+                  aria-label={item.label}
                   className={({ isActive }) =>
                     `sidebar-link ${isActive ? 'active' : ''}`
                   }
                 >
                   <Icon size={18} className="sidebar-link-icon" />
-                  <span>{item.label}</span>
+                  <span className="sidebar-link-label">{item.label}</span>
                 </NavLink>
               );
             })}

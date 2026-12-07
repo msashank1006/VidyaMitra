@@ -1,22 +1,62 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { FileText, Mic, ShieldAlert, Trash2, Video } from 'lucide-react';
+import AuroraPageHeader from '../components/AuroraPageHeader';
 import AutocompleteInput from '../components/AutocompleteInput';
 import {
   CategoryBarChart,
   CHART_COLORS,
   TrendLineChart,
 } from '../components/charts/AnalyticsCharts';
-import { SkeletonBlock } from '../components/LoadingSkeleton';
-import PageHeader from '../components/PageHeader';
 import { TARGET_ROLES } from '../data/profileSuggestions';
-import { getInterviewHistory, startInterview } from '../services/api';
+import { deleteInterviewSession, getInterviewHistory, startInterview } from '../services/api';
+
+const INTERVIEW_MODES = [
+  {
+    id: 'text',
+    title: 'Text Interview',
+    badge: 'Standard',
+    cardTone: 'mode-card--lavender',
+    iconBg: 'linear-gradient(135deg, #8B5CF6, #312E81)',
+    icon: FileText,
+    desc: 'Classic typed Q&A mock interview with instant rubric feedback per question.',
+    reqs: 'Browser only • No camera or microphone required',
+  },
+  {
+    id: 'voice',
+    title: 'AI Voice Interview',
+    badge: 'Audio + STT',
+    cardTone: 'mode-card--mint',
+    iconBg: 'linear-gradient(135deg, #22D3EE, #0F766E)',
+    icon: Mic,
+    desc: 'Speak your answers naturally with AI question narration, Groq Whisper transcription, and speech analytics.',
+    reqs: 'Microphone required • Camera optional/not used',
+  },
+  {
+    id: 'proctored_video',
+    title: 'AI Proctored Video Interview',
+    badge: 'Full Simulation',
+    cardTone: 'mode-card--peach',
+    iconBg: 'linear-gradient(135deg, #FB923C, #7C3AED)',
+    icon: Video,
+    desc: 'Realistic placement simulation with camera positioning, guided room check, fullscreen, and browser monitoring.',
+    reqs: 'Camera, Microphone & Fullscreen required',
+  },
+];
 
 export default function InterviewTrainerPage() {
   const navigate = useNavigate();
+  const [interviewMode, setInterviewMode] = useState('text');
   const [role, setRole] = useState('Backend Python Developer');
   const [category, setCategory] = useState('technical');
   const [difficulty, setDifficulty] = useState('intermediate');
   const [numQuestions, setNumQuestions] = useState(3);
+  const [durationMinutes, setDurationMinutes] = useState(15);
+  const [language, setLanguage] = useState('en');
+  const [useResume, setUseResume] = useState(false);
+  const [jobDescription, setJobDescription] = useState('');
+  const [enableFollowup, setEnableFollowup] = useState(false);
+
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -40,12 +80,32 @@ export default function InterviewTrainerPage() {
         interviewType: category,
         difficulty,
         numQuestions: Number(numQuestions),
+        interviewMode,
+        durationMinutes: Number(durationMinutes),
+        language,
+        useResume,
+        jobDescription: jobDescription.trim(),
+        enableFollowup,
       });
-      navigate('/mock-interview', { state: { session } });
+      if (interviewMode === 'text') {
+        navigate('/mock-interview', { state: { session } });
+      } else {
+        navigate('/interview-setup', { state: { session } });
+      }
     } catch (err) {
       setError(err.message || 'Unable to start interview session.');
     } finally {
       setStarting(false);
+    }
+  };
+
+  const handleDeleteSession = async (sessionId) => {
+    setError('');
+    try {
+      await deleteInterviewSession(sessionId);
+      setHistory((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch (err) {
+      setError(err.message || 'Unable to delete interview record.');
     }
   };
 
@@ -54,13 +114,13 @@ export default function InterviewTrainerPage() {
     .reverse();
 
   const sessionHistoryData = scoredSessions.map((s, idx) => ({
-    label: `#${idx + 1} ${s.interview_type.toUpperCase()}`,
+    label: `#${idx + 1} ${(s.category_label || s.interview_type).toUpperCase()}`,
     score: Number(s.overall_score),
   }));
 
   const categoryTotals = {};
   scoredSessions.forEach((s) => {
-    const key = String(s.interview_type || 'other').toUpperCase();
+    const key = String(s.category_label || s.interview_type || 'other').toUpperCase();
     if (!categoryTotals[key]) categoryTotals[key] = { sum: 0, count: 0 };
     categoryTotals[key].sum += Number(s.overall_score);
     categoryTotals[key].count += 1;
@@ -103,9 +163,16 @@ export default function InterviewTrainerPage() {
 
   return (
     <div>
-      <PageHeader
+      <AuroraPageHeader
         title="Interview Trainer"
-        subtitle="Configure a technical, HR, behavioral, or DSA mock interview session."
+        subtitle="Practice in Text, AI Voice, or Proctored Video mode with GroqCloud evaluation and speech analytics."
+        badge="AI Interview Studio"
+        theme="indigo"
+        illustration="interview"
+        stats={[
+          { label: 'Sessions', value: history.length },
+          { label: 'Scored', value: scoredSessions.length },
+        ]}
       />
 
       {error && (
@@ -113,6 +180,38 @@ export default function InterviewTrainerPage() {
           {error}
         </div>
       )}
+
+      {/* Mode Selection Cards */}
+      <div className="interview-mode-grid" role="radiogroup" aria-label="Interview Mode">
+        {INTERVIEW_MODES.map((m) => {
+          const Icon = m.icon;
+          const isSelected = interviewMode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={isSelected}
+              className={`interview-mode-card card-interactive ${m.cardTone} ${isSelected ? 'selected' : ''}`}
+              onClick={() => setInterviewMode(m.id)}
+            >
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+                  <span className="stat-icon" style={{ background: m.iconBg, color: '#ffffff', border: 'none' }}>
+                    <Icon size={20} />
+                  </span>
+                  <span className={`badge ${isSelected ? 'badge-purple' : 'badge-info'}`}>{m.badge}</span>
+                </div>
+                <h2 className="card-title" style={{ marginBottom: '0.35rem' }}>{m.title}</h2>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>{m.desc}</p>
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--royal-indigo)', fontWeight: 600 }}>
+                {m.reqs}
+              </div>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
         <TrendLineChart
@@ -168,7 +267,7 @@ export default function InterviewTrainerPage() {
       </div>
 
       <div className="grid-2">
-        <div className="card">
+        <div className="card card-pastel-lavender">
           <h2 className="card-title">Configure Practice Session</h2>
           <form onSubmit={handleStart}>
             <div className="form-group">
@@ -190,6 +289,7 @@ export default function InterviewTrainerPage() {
                   <option value="dsa">DSA</option>
                   <option value="hr">HR</option>
                   <option value="behavioral">Behavioral</option>
+                  <option value="mixed">Mixed</option>
                 </select>
               </div>
 
@@ -207,23 +307,81 @@ export default function InterviewTrainerPage() {
                 <select id="int-count" className="form-select" value={numQuestions} onChange={(e) => setNumQuestions(Number(e.target.value))}>
                   <option value={3}>3 Questions</option>
                   <option value={5}>5 Questions</option>
+                  <option value={8}>8 Questions</option>
                 </select>
               </div>
             </div>
 
+            {interviewMode !== 'text' && (
+              <>
+                <div className="grid-2">
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="int-duration">Duration</label>
+                    <select id="int-duration" className="form-select" value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))}>
+                      <option value={10}>10 Minutes</option>
+                      <option value={15}>15 Minutes</option>
+                      <option value={20}>20 Minutes</option>
+                      <option value={30}>30 Minutes</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="int-lang">Answer Language</label>
+                    <select id="int-lang" className="form-select" value={language} onChange={(e) => setLanguage(e.target.value)}>
+                      <option value="en">English (en)</option>
+                      <option value="hi">Hindi (hi)</option>
+                      <option value="ta">Tamil (ta)</option>
+                      <option value="te">Telugu (te)</option>
+                      <option value="kn">Kannada (kn)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="int-jd">Optional Job Description Context</label>
+                  <textarea
+                    id="int-jd"
+                    rows={2}
+                    className="form-textarea"
+                    placeholder="Paste optional role requirements or key skills..."
+                    value={jobDescription}
+                    onChange={(e) => setJobDescription(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '1rem', fontSize: '0.86rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={useResume} onChange={(e) => setUseResume(e.target.checked)} />
+                    <span>Include questions tailored to my latest uploaded resume</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={enableFollowup} onChange={(e) => setEnableFollowup(e.target.checked)} />
+                    <span>Allow adaptive follow-up questions based on spoken answers</span>
+                  </label>
+                </div>
+              </>
+            )}
+
             <button type="submit" className="btn btn-primary" disabled={starting}>
-              {starting ? 'Generating Questions...' : 'Start Mock Interview'}
+              {starting
+                ? 'Generating Questions...'
+                : interviewMode === 'text'
+                  ? 'Start Mock Interview'
+                  : 'Continue to Instructions & System Check'}
             </button>
+
+            {interviewMode === 'proctored_video' && (
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.65rem', marginBottom: 0, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <ShieldAlert size={14} />
+                <span>Educational simulator only — monitoring observations never affect academic or technical scores.</span>
+              </p>
+            )}
           </form>
         </div>
 
-        <div className="card">
+        <div className="card card-pastel-sky">
           <h2 className="card-title">Past Interview Sessions ({history.length})</h2>
           {loading ? (
-            <div role="status" aria-label="Loading sessions" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-              <SkeletonBlock width="100%" height="50px" />
-              <SkeletonBlock width="100%" height="50px" />
-            </div>
+            <p style={{ color: 'var(--text-muted)' }}>Loading sessions...</p>
           ) : history.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0 }}>
               No interview sessions yet.
@@ -237,28 +395,59 @@ export default function InterviewTrainerPage() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    padding: '0.65rem 0.85rem',
-                    background: 'var(--bg-light)',
+                    gap: '0.6rem',
+                    padding: '0.7rem 0.85rem',
+                    background: 'var(--ice-white)',
                     borderRadius: 'var(--radius-sm)',
                     border: '1px solid var(--border-color)',
                   }}
                 >
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>
-                      {s.job_role} ({s.interview_type})
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <span>{s.job_role} ({s.category_label || s.interview_type})</span>
+                      <span className="badge badge-purple" style={{ fontSize: '0.68rem' }}>
+                        {s.interview_mode === 'proctored_video' ? 'Video' : s.interview_mode === 'voice' ? 'Voice' : 'Text'}
+                      </span>
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      {s.difficulty} • {s.status} {s.overall_score !== null ? `• Score: ${s.overall_score}/100` : ''}
+                      {s.difficulty} • {s.lifecycle_status || s.status} {s.overall_score !== null ? `• Score: ${s.overall_score}/100` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }}
-                    onClick={() => navigate('/mock-interview', { state: { session: s } })}
-                  >
-                    Open
-                  </button>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                    {s.interview_mode === 'text' ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }}
+                        onClick={() => navigate('/mock-interview', { state: { session: s } })}
+                      >
+                        Open
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem' }}
+                        onClick={() =>
+                          navigate(
+                            s.lifecycle_status === 'completed' ? '/interview-report' : '/interview-setup',
+                            { state: { session: s } }
+                          )
+                        }
+                      >
+                        {s.lifecycle_status === 'completed' ? 'Report' : 'Resume'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '0.35rem 0.55rem', color: 'var(--danger)' }}
+                      onClick={() => handleDeleteSession(s.id)}
+                      aria-label={`Delete session ${s.id}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>

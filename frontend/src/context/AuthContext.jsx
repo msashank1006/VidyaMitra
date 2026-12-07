@@ -38,6 +38,10 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const updateUserAvatar = useCallback((avatarUrl) => {
+    setUser((prev) => (prev ? { ...prev, avatar_url: avatarUrl || '' } : prev));
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -47,6 +51,7 @@ export function AuthProvider({ children }) {
         login,
         logout,
         restoreSession,
+        updateUserAvatar,
       }}
     >
       {children}

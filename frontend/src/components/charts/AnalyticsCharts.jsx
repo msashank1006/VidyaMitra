@@ -9,6 +9,11 @@ import {
   LineChart,
   Pie,
   PieChart,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -376,6 +381,48 @@ export function DistributionDonutChart({
           <Tooltip contentStyle={TOOLTIP_STYLE} itemStyle={TOOLTIP_ITEM_STYLE} labelStyle={TOOLTIP_LABEL_STYLE} />
           <Legend wrapperStyle={{ fontSize: '0.8rem' }} />
         </PieChart>
+      </ResponsiveContainer>
+    </ChartCard>
+  );
+}
+
+export function RadarPerformanceChart({
+  title,
+  subtitle = '',
+  data = [],
+  height = 260,
+  emptyMessage = 'No category scores available yet.',
+  summaryText = '',
+  badge = '',
+}) {
+  const shouldAnimate = useAnimateCharts();
+  const cleanData = Array.isArray(data) ? data : [];
+
+  return (
+    <ChartCard
+      title={title}
+      subtitle={subtitle}
+      badge={badge}
+      empty={cleanData.length === 0}
+      emptyMessage={emptyMessage}
+      summaryText={summaryText}
+    >
+      <ResponsiveContainer width="100%" height={height} minWidth={180} minHeight={180}>
+        <RadarChart data={cleanData} cx="50%" cy="50%" outerRadius="72%">
+          <PolarGrid stroke="#CBD9EA" />
+          <PolarAngleAxis dataKey="label" tick={{ fontSize: 11, fill: '#101D35' }} />
+          <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#52627A' }} />
+          <Radar
+            name="Score"
+            dataKey="value"
+            stroke={CHART_COLORS.purple}
+            fill={CHART_COLORS.purple}
+            fillOpacity={0.28}
+            isAnimationActive={shouldAnimate}
+            animationDuration={550}
+          />
+          <Tooltip contentStyle={TOOLTIP_STYLE} itemStyle={TOOLTIP_ITEM_STYLE} labelStyle={TOOLTIP_LABEL_STYLE} />
+        </RadarChart>
       </ResponsiveContainer>
     </ChartCard>
   );

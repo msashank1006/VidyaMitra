@@ -59,6 +59,7 @@ class UserPublic(BaseModel):
     mobile_masked: str
     is_mobile_verified: bool
     account_status: str
+    avatar_url: str = ""
 
 
 class AuthSessionResponse(BaseModel):
