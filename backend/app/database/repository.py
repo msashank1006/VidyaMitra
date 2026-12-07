@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, is_using_turso
 from app.database.exceptions import InvalidJSONDataError
 from app.database.schema import REQUIRED_TABLES
 
@@ -59,6 +59,7 @@ def check_database_health(db_path: Optional[str] = None) -> Dict[str, Any]:
 
         return {
             "ready": len(missing) == 0 and schema_version >= 1,
+            "database": "turso_libsql" if is_using_turso(db_path) else "sqlite",
             "schema_version": schema_version,
             "missing_tables": missing,
         }

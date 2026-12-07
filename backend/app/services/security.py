@@ -14,9 +14,9 @@ from phonenumbers.phonenumberutil import NumberParseException
 
 from app.config import Settings
 
-# Argon2id with argon2-cffi maintained defaults (time_cost=3, memory_cost=65536 KiB, parallelism=4)
+# Argon2id with argon2-cffi maintained defaults; cap concurrent hashes for 512MB RAM stability
 _password_hasher = PasswordHasher()
-_hashing_limiter = anyio.CapacityLimiter(4)
+_hashing_limiter = anyio.CapacityLimiter(2)
 
 PASSWORD_MIN_LENGTH = 12
 PASSWORD_MAX_LENGTH = 128

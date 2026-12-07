@@ -75,6 +75,7 @@ from app.services.security import (
     verify_password_async,
 )
 from app.services.sms_service import (
+    SMSGatewayConfigError,
     SMSProviderError,
     WidgetTokenRejectedError,
     get_sms_provider,
@@ -177,8 +178,21 @@ def _set_auth_cookies(
 
 def _clear_auth_cookies(response: Response, settings: Settings) -> None:
     domain = settings.COOKIE_DOMAIN or None
-    response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/api", domain=domain)
-    response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/api/auth", domain=domain)
+    samesite = settings.COOKIE_SAMESITE.lower()
+    response.delete_cookie(
+        key=ACCESS_COOKIE_NAME,
+        path="/api",
+        domain=domain,
+        secure=settings.COOKIE_SECURE,
+        samesite=samesite,
+    )
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path="/api/auth",
+        domain=domain,
+        secure=settings.COOKIE_SECURE,
+        samesite=samesite,
+    )
 
 
 @router.get("/otp-config", response_model=OtpConfigResponse, summary="Client-Safe OTP Widget Configuration")
@@ -537,6 +551,13 @@ async def verify_otp(
                 verified_mobile_e164=verified_mobile_e164,
                 reset_token_expire_minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES,
             )
+        except SMSGatewayConfigError as exc:
+            # Do not penalize student OTP attempt counters on gateway AuthKey / IP Security errors
+            logger.error("MSG91 gateway config error for challenge=%s: %s", payload.challenge_id, exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
         except WidgetTokenRejectedError as exc:
             remaining = record_failed_otp_attempt(payload.challenge_id, payload.purpose)
             logger.warning("MSG91 widget token rejected for challenge=%s", payload.challenge_id)

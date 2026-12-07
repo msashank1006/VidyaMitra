@@ -1,16 +1,19 @@
+import hashlib
+import importlib.util
 import logging
 import math
 import re
 from typing import List, Optional, Sequence
+import httpx
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.config import Settings, get_settings
 
 logger = logging.getLogger("vidyamitra.rag.embeddings")
 
-# sentence-transformers/all-MiniLM-L6-v2 has max_seq_length = 256 wordpieces (~800-900 chars)
 DEFAULT_CHUNK_SIZE_CHARS = 750
 DEFAULT_CHUNK_OVERLAP_CHARS = 120
+HF_INFERENCE_BASE = "https://router.huggingface.co/hf-inference/models"
 
 
 class EmbeddingError(Exception):
@@ -31,7 +34,7 @@ class BaseEmbeddingProvider:
 
 
 class HuggingFaceEmbeddingProvider(BaseEmbeddingProvider):
-    """Lazy-loading, cached SentenceTransformers embedding provider."""
+    """Lazy-loading local SentenceTransformers embedding provider (used when sentence_transformers is installed)."""
 
     def __init__(self, model_name: str) -> None:
         self.model_name = model_name
@@ -62,6 +65,68 @@ class HuggingFaceEmbeddingProvider(BaseEmbeddingProvider):
             raise
         except Exception as exc:
             raise EmbeddingError("Embedding generation failed.") from exc
+
+
+class HuggingFaceInferenceEmbeddingProvider(BaseEmbeddingProvider):
+    """Zero-RAM Hugging Face Router HTTP embedding provider compatible with 512MB hosts."""
+
+    def __init__(self, model_name: str, api_token: str) -> None:
+        self.model_name = model_name
+        self._token = api_token.strip()
+        self._url = f"{HF_INFERENCE_BASE}/{model_name}/pipeline/feature-extraction"
+
+    def embed_texts(self, texts: Sequence[str]) -> List[List[float]]:
+        cleaned = [preprocess_text(t) for t in texts if preprocess_text(t)]
+        if not cleaned:
+            return []
+        headers = {"Content-Type": "application/json"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post(self._url, headers=headers, json={"inputs": cleaned})
+            if resp.status_code >= 400:
+                raise EmbeddingError(f"HF inference API returned HTTP {resp.status_code}.")
+            raw = resp.json()
+            vectors: List[List[float]] = []
+            for row in raw:
+                if row and isinstance(row[0], list):
+                    # Mean-pool token embeddings if returned as 2D per text
+                    dims = len(row[0])
+                    avg = [sum(tok[i] for tok in row) / len(row) for i in range(dims)]
+                    vec = avg
+                else:
+                    vec = [float(x) for x in row]
+                norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+                vectors.append([x / norm for x in vec])
+            return vectors
+        except EmbeddingError:
+            raise
+        except Exception as exc:
+            raise EmbeddingError("Hugging Face Inference API embedding failed.") from exc
+
+
+class LightweightHashEmbeddingProvider(BaseEmbeddingProvider):
+    """Memory-minimal (0 MB ML model) deterministic 128-d hashed token embedder for 512MB environments."""
+
+    def __init__(self, dims: int = 128) -> None:
+        self.model_name = "lightweight-hash-128"
+        self.dims = dims
+
+    def embed_texts(self, texts: Sequence[str]) -> List[List[float]]:
+        vectors: List[List[float]] = []
+        for raw in texts:
+            cleaned = preprocess_text(raw).lower()
+            if not cleaned:
+                continue
+            vec = [0.0] * self.dims
+            tokens = re.findall(r"[a-z0-9_+#]+", cleaned)
+            for tok in tokens:
+                idx = int(hashlib.sha256(tok.encode("utf-8")).hexdigest()[:8], 16) % self.dims
+                vec[idx] += 1.0
+            norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+            vectors.append([x / norm for x in vec])
+        return vectors
 
 
 def preprocess_text(text: str) -> str:
@@ -98,7 +163,7 @@ def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
-_cached_provider: Optional[HuggingFaceEmbeddingProvider] = None
+_cached_provider: Optional[BaseEmbeddingProvider] = None
 _override_provider: Optional[BaseEmbeddingProvider] = None
 
 
@@ -114,6 +179,20 @@ def get_embedding_provider(settings: Optional[Settings] = None) -> BaseEmbedding
         return _override_provider
 
     cfg = settings or get_settings()
-    if _cached_provider is None or _cached_provider.model_name != cfg.EMBEDDING_MODEL_NAME:
-        _cached_provider = HuggingFaceEmbeddingProvider(cfg.EMBEDDING_MODEL_NAME)
+    mode = (cfg.EMBEDDING_PROVIDER or "auto").strip().lower()
+
+    if mode == "huggingface_api" or (mode == "auto" and cfg.HUGGINGFACE_API_TOKEN.strip()):
+        if not isinstance(_cached_provider, HuggingFaceInferenceEmbeddingProvider) or _cached_provider.model_name != cfg.EMBEDDING_MODEL_NAME:
+            _cached_provider = HuggingFaceInferenceEmbeddingProvider(
+                cfg.EMBEDDING_MODEL_NAME, cfg.HUGGINGFACE_API_TOKEN
+            )
+        return _cached_provider
+
+    if mode == "local" or (mode == "auto" and importlib.util.find_spec("sentence_transformers") is not None):
+        if not isinstance(_cached_provider, HuggingFaceEmbeddingProvider) or _cached_provider.model_name != cfg.EMBEDDING_MODEL_NAME:
+            _cached_provider = HuggingFaceEmbeddingProvider(cfg.EMBEDDING_MODEL_NAME)
+        return _cached_provider
+
+    if not isinstance(_cached_provider, LightweightHashEmbeddingProvider):
+        _cached_provider = LightweightHashEmbeddingProvider()
     return _cached_provider

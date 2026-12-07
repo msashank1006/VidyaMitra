@@ -13,12 +13,16 @@ CSRF_COOKIE_NAME = "vidyamitra_csrf"
 _LOCAL_ADMIN_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
+def _normalize_origin(raw: str | None) -> str:
+    return (raw or "").strip().rstrip("/")
+
+
 def require_knowledge_admin(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> None:
     """Restrict knowledge base indexing to a trusted local administrative workflow."""
-    origin = request.headers.get("Origin")
+    origin = _normalize_origin(request.headers.get("Origin"))
     if origin and origin not in settings.cors_origins_list:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -52,15 +56,18 @@ def require_knowledge_admin(
 
 
 def get_client_ip(request: Request, settings: Settings) -> str:
-    """Return client IP safely without trusting arbitrary forwarded headers."""
+    """Return client IP safely, supporting trusted Render/Vercel proxies."""
     direct_ip = request.client.host if request.client else "unknown"
     trusted = {
         item.strip() for item in settings.TRUSTED_PROXIES.split(",") if item.strip()
     }
-    if trusted and direct_ip in trusted:
+    if settings.should_trust_proxy_headers or (trusted and direct_ip in trusted):
         forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
         if forwarded:
             return forwarded
+        real_ip = request.headers.get("X-Real-IP", "").strip()
+        if real_ip:
+            return real_ip
     return direct_ip
 
 
@@ -69,7 +76,7 @@ def require_csrf(
     settings: Settings = Depends(get_settings),
 ) -> None:
     """Enforce Origin check and double-submit CSRF token validation on state changes."""
-    origin = request.headers.get("Origin")
+    origin = _normalize_origin(request.headers.get("Origin"))
     if origin and origin not in settings.cors_origins_list:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

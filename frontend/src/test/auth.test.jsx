@@ -522,4 +522,140 @@ describe('VidyaMitra Frontend Authentication', () => {
       delete window.verifyOtp;
     }
   });
+
+  it('reuses cached msg91AccessToken on backend retry without triggering OTP already verified', async () => {
+    const user = userEvent.setup();
+    let verifyWidgetCalls = 0;
+    let backendVerifyCalls = 0;
+
+    window.initSendOTP = vi.fn(() => ({ id: 'inst-retry' }));
+    window.destroyOTPWidget = vi.fn();
+    window.getWidgetData = () => ({ captcha_type: 0 });
+    window.isCaptchaVerified = () => true;
+    window.sendOtp = vi.fn();
+    window.retryOtp = vi.fn();
+    window.verifyOtp = vi.fn((otp, onSuccess, onFailure) => {
+      verifyWidgetCalls += 1;
+      if (verifyWidgetCalls > 1) {
+        onFailure({ message: 'OTP already verified' });
+        return;
+      }
+      onSuccess({ message: 'cached_widget_jwt_token_123456' });
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      if (path === '/api/auth/csrf') {
+        return { ok: true, status: 200, json: async () => ({ csrf_token: 'csrf123' }) };
+      }
+      if (path === '/api/auth/me' || path === '/api/auth/refresh') {
+        return { ok: false, status: 401, json: async () => ({ detail: 'Unauthenticated' }) };
+      }
+      if (path === '/api/auth/otp-config') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            otp_mode: 'msg91_widget',
+            widget_id: 'w_1',
+            widget_token_auth: 't_1',
+          }),
+        };
+      }
+      if (path === '/api/auth/verify-otp') {
+        backendVerifyCalls += 1;
+        if (backendVerifyCalls === 1) {
+          return {
+            ok: false,
+            status: 503,
+            json: async () => ({ detail: 'MSG91 IPBlocked: temporary gateway error.' }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ message: 'Mobile verified! Please sign in.' }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+
+    try {
+      renderAppAt([
+        {
+          pathname: '/verify-otp',
+          state: {
+            challengeId: 'chal-cached-tok-1',
+            purpose: 'registration',
+            maskedMobile: '+91******3210',
+            otpMode: 'msg91_widget',
+            widgetReqId: 'req-99',
+            widgetId: 'w_1',
+            widgetTokenAuth: 't_1',
+            mobileNumber: '+919876543210',
+          },
+        },
+      ]);
+
+      await user.type(screen.getByLabelText(/6-digit otp/i), '654321');
+      await user.click(screen.getByRole('button', { name: /verify otp/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(/IPBlocked/i);
+      });
+
+      // Retry without changing OTP reuses cached widget access token instead of re-calling MSG91 verifyOtp
+      await user.click(screen.getByRole('button', { name: /verify otp/i }));
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+      });
+
+      expect(verifyWidgetCalls).toBe(1);
+      expect(backendVerifyCalls).toBe(2);
+    } finally {
+      delete window.initSendOTP;
+      delete window.destroyOTPWidget;
+      delete window.getWidgetData;
+      delete window.isCaptchaVerified;
+      delete window.sendOtp;
+      delete window.retryOtp;
+      delete window.verifyOtp;
+    }
+  });
+
+  it('auto-refreshes CSRF token once on 403 CSRF validation failed', async () => {
+    const { apiRequest } = await import('../services/api');
+    const seenCsrfHeaders = [];
+    let postCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      if (path === '/api/auth/csrf') {
+        return { ok: true, status: 200, json: async () => ({ csrf_token: 'fresh_csrf_999' }) };
+      }
+      if (path === '/api/auth/test-mutation') {
+        postCount += 1;
+        seenCsrfHeaders.push(options?.headers?.['X-CSRF-Token'] || '');
+        if (postCount === 1) {
+          return {
+            ok: false,
+            status: 403,
+            json: async () => ({ detail: 'CSRF validation failed.' }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ status: 'retried_ok' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+
+    document.cookie = 'vidyamitra_csrf=stale_csrf_000; path=/';
+    const data = await apiRequest('/auth/test-mutation', {
+      method: 'POST',
+      body: JSON.stringify({ hello: 'world' }),
+    });
+    expect(data).toEqual({ status: 'retried_ok' });
+    expect(postCount).toBe(2);
+    expect(seenCsrfHeaders[0]).toBe('stale_csrf_000');
+    expect(seenCsrfHeaders[1]).toBe('fresh_csrf_999');
+  });
 });

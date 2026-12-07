@@ -1,9 +1,21 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _strip_wrapping_quotes(val: str) -> str:
+    cleaned = str(val or "").strip()
+    if len(cleaned) >= 2 and (
+        (cleaned[0] == '"' and cleaned[-1] == '"')
+        or (cleaned[0] == "'" and cleaned[-1] == "'")
+    ):
+        return cleaned[1:-1].strip()
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -15,24 +27,27 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     LOG_LEVEL: str = "INFO"
     BACKEND_CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    FRONTEND_URL: str = ""
 
-    # SQLite Database Configuration
+    # SQLite & Persistent Turso (libSQL) Database Configuration
     DATABASE_PATH: str = "vidyamitra.db"
     DB_BUSY_TIMEOUT_MS: int = 5000
+    TURSO_DATABASE_URL: str = ""
+    TURSO_AUTH_TOKEN: str = ""
 
-    # Resume & Avatar Upload Configuration (Phase 9+)
+    # Resume & Avatar Upload Configuration
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_MB: int = 5
     AVATAR_UPLOAD_DIR: str = "uploads/avatars"
     MAX_AVATAR_UPLOAD_SIZE_MB: int = 5
 
-    # GroqCloud AI Configuration (Phase 10+)
+    # GroqCloud AI Configuration
     GROQ_API_KEY: str = ""
     GROQ_MODEL_ID: str = "openai/gpt-oss-120b"
     GROQ_TIMEOUT_SECONDS: float = 30.0
     GROQ_MAX_RETRIES: int = 2
 
-    # Speech-to-Text & Video/Voice Interview Configuration (Phases 22-27)
+    # Speech-to-Text & Video/Voice Interview Configuration
     GROQ_STT_MODEL_ID: str = "whisper-large-v3-turbo"
     GROQ_STT_TIMEOUT_SECONDS: float = 45.0
     MAX_AUDIO_UPLOAD_SIZE_MB: int = 15
@@ -40,8 +55,11 @@ class Settings(BaseSettings):
     INTERVIEW_RUBRIC_VERSION: str = "v3-semantic-hybrid"
     INTERVIEW_TEMP_AUDIO_DIR: str = "temp_audio"
 
-    # Embeddings & RAG Configuration (Phases 12-13)
+    # Embeddings & RAG Configuration (supports local, huggingface_api, lightweight for 512MB RAM)
     EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    EMBEDDING_PROVIDER: str = "auto"
+    HUGGINGFACE_API_TOKEN: str = ""
+    RAG_BACKEND: str = "auto"
     CHROMA_PERSIST_DIRECTORY: str = "../vector_storage/chroma_db"
     KNOWLEDGE_BASE_DIR: str = "../knowledge_base"
     RAG_TOP_K: int = 4
@@ -78,12 +96,13 @@ class Settings(BaseSettings):
     MSG91_WIDGET_TOKEN_AUTH: str = ""
     MSG91_WIDGET_VERIFY_URL: str = "https://control.msg91.com/api/v5/widget/verifyAccessToken"
 
-    # Cookie & CSRF Configuration
+    # Cookie, Proxy & CSRF Configuration
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = "lax"
     COOKIE_DOMAIN: str = ""
     CSRF_SECRET: str = "dev_only_change_me_csrf_secret_32_chars_min"
     TRUSTED_PROXIES: str = ""
+    TRUST_PROXY_HEADERS: bool = False
 
     # Authentication Rate Limiting
     AUTH_LOGIN_MAX_ATTEMPTS: int = 5
@@ -96,14 +115,64 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @field_validator(
+        "FRONTEND_URL",
+        "TURSO_DATABASE_URL",
+        "TURSO_AUTH_TOKEN",
+        "GROQ_API_KEY",
+        "HUGGINGFACE_API_TOKEN",
+        "JWT_SECRET_KEY",
+        "OTP_HMAC_SECRET",
+        "CSRF_SECRET",
+        "MSG91_AUTH_KEY",
+        "MSG91_WIDGET_ID",
+        "MSG91_WIDGET_TOKEN_AUTH",
+        "MSG91_TEMPLATE_ID",
+        "MSG91_SENDER_ID",
+        "MSG91_WIDGET_VERIFY_URL",
+        "MSG91_OTP_API_URL",
+        "COOKIE_DOMAIN",
+        "KNOWLEDGE_ADMIN_TOKEN",
+        mode="before",
+    )
+    @classmethod
+    def _clean_string_setting(cls, v):
+        if v is None:
+            return ""
+        return _strip_wrapping_quotes(v)
+
+    @field_validator("COOKIE_SAMESITE", mode="before")
+    @classmethod
+    def _validate_cookie_samesite(cls, v):
+        cleaned = _strip_wrapping_quotes("" if v is None else str(v)).lower() or "lax"
+        if cleaned not in ("lax", "strict", "none"):
+            raise ValueError("COOKIE_SAMESITE must be 'lax', 'strict', or 'none'.")
+        return cleaned
+
     @property
     def cors_origins_list(self) -> List[str]:
-        """Parse comma-separated CORS origins into a clean list."""
-        return [
-            origin.strip()
+        """Parse comma-separated CORS origins and normalized FRONTEND_URL."""
+        origins = [
+            _strip_wrapping_quotes(origin).rstrip("/")
             for origin in self.BACKEND_CORS_ORIGINS.split(",")
-            if origin.strip()
+            if _strip_wrapping_quotes(origin)
         ]
+        fe = self.FRONTEND_URL.strip().rstrip("/")
+        if fe and fe not in origins:
+            origins.append(fe)
+        return origins
+
+    @property
+    def use_turso(self) -> bool:
+        return bool(self.TURSO_DATABASE_URL.strip() and self.TURSO_AUTH_TOKEN.strip())
+
+    @property
+    def should_trust_proxy_headers(self) -> bool:
+        return bool(
+            self.TRUST_PROXY_HEADERS
+            or self.TRUSTED_PROXIES.strip() == "*"
+            or os.getenv("RENDER", "").strip().lower() == "true"
+        )
 
     @property
     def resolved_database_path(self) -> str:
@@ -118,7 +187,6 @@ class Settings(BaseSettings):
 
     @property
     def resolved_upload_dir(self) -> Path:
-        """Resolve UPLOAD_DIR consistently relative to backend/ regardless of CWD."""
         path = Path(self.UPLOAD_DIR.strip())
         if not path.is_absolute():
             path = BACKEND_ROOT / path
@@ -127,7 +195,6 @@ class Settings(BaseSettings):
 
     @property
     def resolved_avatar_dir(self) -> Path:
-        """Resolve AVATAR_UPLOAD_DIR consistently relative to backend/ regardless of CWD."""
         path = Path(self.AVATAR_UPLOAD_DIR.strip())
         if not path.is_absolute():
             path = BACKEND_ROOT / path
@@ -161,6 +228,12 @@ class Settings(BaseSettings):
         """Reject insecure or weak authentication settings in production."""
         if self.JWT_ALGORITHM != "HS256":
             raise ValueError("Unsupported JWT_ALGORITHM; only HS256 is permitted.")
+        samesite = self.COOKIE_SAMESITE.strip().lower()
+        if samesite not in ("lax", "strict", "none"):
+            raise ValueError("COOKIE_SAMESITE must be 'lax', 'strict', or 'none'.")
+        if samesite == "none" and not self.COOKIE_SECURE:
+            raise ValueError("COOKIE_SAMESITE=none requires COOKIE_SECURE=True.")
+
         if self.APP_ENV.lower() == "production":
             for name, val in (
                 ("JWT_SECRET_KEY", self.JWT_SECRET_KEY),

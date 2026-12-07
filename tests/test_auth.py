@@ -977,3 +977,123 @@ def test_widget_failed_dispatch_does_not_trigger_cooldown_and_confirmed_dispatch
     finally:
         set_widget_verifier_override(None)
         get_settings.cache_clear()
+
+
+def test_msg91_gateway_config_errors_return_503_without_consuming_otp_attempts(
+    tmp_path, monkeypatch
+):
+    import httpx
+    from app.database.connection import db_connection
+    from app.services.sms_service import (
+        Msg91WidgetVerifier,
+        SMSGatewayConfigError,
+        set_sms_provider_override,
+        set_widget_verifier_override,
+    )
+
+    # Verify Msg91WidgetVerifier classifies both IPBlocked (418) and AuthenticationFailure (401)
+    transport_ipblocked = httpx.MockTransport(
+        lambda request: httpx.Response(
+            418, json={"type": "error", "message": "IPBlocked", "code": "418"}
+        )
+    )
+    with httpx.Client(transport=transport_ipblocked) as mock_client:
+        verifier = Msg91WidgetVerifier("real_msg91_authkey_9876543210", client=mock_client)
+        with pytest.raises(SMSGatewayConfigError, match="IPBlocked"):
+            verifier.verify_access_token("widget_jwt_token_at_least_16_chars")
+
+    transport_authfail = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200, json={"type": "error", "message": "AuthenticationFailure", "code": "401"}
+        )
+    )
+    with httpx.Client(transport=transport_authfail) as mock_client:
+        verifier = Msg91WidgetVerifier("real_msg91_authkey_9876543210", client=mock_client)
+        with pytest.raises(SMSGatewayConfigError, match="AuthenticationFailure"):
+            verifier.verify_access_token("widget_jwt_token_at_least_16_chars")
+
+    db_file = tmp_path / "test_msg91_gateway_503.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("SMS_PROVIDER", "msg91_widget")
+    monkeypatch.setenv("DEV_SMS_OUTBOX_ENABLED", "False")
+    monkeypatch.setenv("MSG91_AUTH_KEY", "real_msg91_authkey_9876543210")
+    monkeypatch.setenv("MSG91_WIDGET_ID", "widget_public_123")
+    monkeypatch.setenv("MSG91_WIDGET_TOKEN_AUTH", "widget_token_public_456")
+    get_settings.cache_clear()
+    set_sms_provider_override(None)
+
+    class _IpBlockedVerifier:
+        def verify_access_token(self, access_token: str) -> str:
+            raise SMSGatewayConfigError("MSG91 IPBlocked: Render IP not whitelisted.")
+
+    set_widget_verifier_override(_IpBlockedVerifier())
+    try:
+        with TestClient(app) as client:
+            reg = client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Gateway User",
+                    "email": "gw@example.com",
+                    "mobile_number": "+919876543266",
+                    "password": "StrongPassword!2026",
+                },
+            )
+            assert reg.status_code == 201
+            cid = reg.json()["challenge_id"]
+
+            resp = client.post(
+                "/api/auth/verify-otp",
+                json={
+                    "challenge_id": cid,
+                    "msg91_access_token": "widget_jwt_token_at_least_16_chars",
+                    "purpose": "registration",
+                },
+            )
+            assert resp.status_code == 503
+            body = resp.json()
+            assert "IPBlocked" in (body.get("message") or body.get("detail") or "")
+
+            with db_connection(str(db_file)) as conn:
+                row = conn.execute(
+                    "SELECT attempt_count, is_consumed FROM otp_verifications WHERE challenge_id = ?;",
+                    (cid,),
+                ).fetchone()
+                assert row["attempt_count"] == 0
+                assert row["is_consumed"] == 0
+    finally:
+        set_widget_verifier_override(None)
+        get_settings.cache_clear()
+
+
+def test_cors_origin_normalization_and_proxy_ip_extraction(monkeypatch):
+    from types import SimpleNamespace
+    from starlette.datastructures import Headers
+    from app.api.dependencies import get_client_ip
+    from app.config import Settings
+
+    cfg = Settings(
+        FRONTEND_URL='"https://vidya-mitra-kappa.vercel.app/"',
+        BACKEND_CORS_ORIGINS="http://localhost:5173/, https://vidya-mitra-kappa.vercel.app/",
+        COOKIE_SAMESITE="None",
+    )
+    assert cfg.FRONTEND_URL == "https://vidya-mitra-kappa.vercel.app/"
+    assert cfg.cors_origins_list == [
+        "http://localhost:5173",
+        "https://vidya-mitra-kappa.vercel.app",
+    ]
+    assert cfg.COOKIE_SAMESITE == "none"
+
+    with pytest.raises(ValueError):
+        Settings(COOKIE_SAMESITE="invalid_mode")
+
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "True")
+    get_settings.cache_clear()
+    try:
+        proxy_settings = get_settings()
+        fake_req = SimpleNamespace(
+            client=SimpleNamespace(host="10.0.0.5"),
+            headers=Headers({"x-forwarded-for": "203.0.113.42, 74.220.52.10"}),
+        )
+        assert get_client_ip(fake_req, proxy_settings) == "203.0.113.42"
+    finally:
+        get_settings.cache_clear()

@@ -2,7 +2,14 @@
  * Centralized API service for communicating with the FastAPI backend.
  * Uses HttpOnly cookies (credentials: 'include') and double-submit CSRF headers.
  */
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
+const DEFAULT_API_BASE_URL =
+  import.meta.env.PROD && import.meta.env.MODE !== 'test'
+    ? '/api'
+    : 'http://localhost:8000/api';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
+const DEFAULT_TIMEOUT_MS = 45000;
+
+let cachedCsrfToken = '';
 
 function getCookie(name) {
   const match = document.cookie
@@ -11,13 +18,33 @@ function getCookie(name) {
   return match ? decodeURIComponent(match.split('=')[1]) : '';
 }
 
-export async function ensureCsrfToken() {
-  const existing = getCookie('vidyamitra_csrf');
-  if (existing) {
-    return existing;
+async function fetchFreshCsrfToken() {
+  const res = await fetch(`${API_BASE_URL}/auth/csrf`, { credentials: 'include' });
+  if (res.ok) {
+    const csrfData = await res.json().catch(() => null);
+    const token = csrfData?.csrf_token || getCookie('vidyamitra_csrf') || '';
+    if (token) {
+      cachedCsrfToken = token;
+    }
+    return token;
+  }
+  return getCookie('vidyamitra_csrf') || cachedCsrfToken || '';
+}
+
+export async function ensureCsrfToken(forceRefresh = false) {
+  if (!forceRefresh) {
+    const existing = getCookie('vidyamitra_csrf');
+    if (existing) {
+      cachedCsrfToken = existing;
+      return existing;
+    }
   }
   const data = await apiRequest('/auth/csrf', { method: 'GET', skipRefresh: true });
-  return data?.csrf_token || getCookie('vidyamitra_csrf');
+  const token = data?.csrf_token || getCookie('vidyamitra_csrf') || '';
+  if (token) {
+    cachedCsrfToken = token;
+  }
+  return token;
 }
 
 export async function apiRequest(endpoint, options = {}) {
@@ -32,21 +59,18 @@ export async function apiRequest(endpoint, options = {}) {
   };
 
   if (isMutation) {
-    let csrf = getCookie('vidyamitra_csrf');
+    let csrf = options._retryCsrfToken || getCookie('vidyamitra_csrf') || cachedCsrfToken;
     if (!csrf && endpoint !== '/auth/csrf') {
-      const res = await fetch(`${API_BASE_URL}/auth/csrf`, { credentials: 'include' });
-      if (res.ok) {
-        const csrfData = await res.json().catch(() => null);
-        csrf = csrfData?.csrf_token || getCookie('vidyamitra_csrf');
-      }
+      csrf = await fetchFreshCsrfToken();
     }
     if (csrf) {
+      cachedCsrfToken = csrf;
       headers['X-CSRF-Token'] = csrf;
     }
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 10000);
+  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || DEFAULT_TIMEOUT_MS);
 
   try {
     const response = await fetch(url, {
@@ -63,12 +87,13 @@ export async function apiRequest(endpoint, options = {}) {
       !endpoint.startsWith('/auth/login') &&
       !endpoint.startsWith('/auth/refresh')
     ) {
+      const refreshCsrf = getCookie('vidyamitra_csrf') || cachedCsrfToken || (await fetchFreshCsrfToken());
       const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-CSRF-Token': getCookie('vidyamitra_csrf'),
+          ...(refreshCsrf ? { 'X-CSRF-Token': refreshCsrf } : {}),
         },
       });
       if (refreshRes.ok) {
@@ -82,12 +107,37 @@ export async function apiRequest(endpoint, options = {}) {
         data?.detail ||
         data?.message ||
         `API request failed with status ${response.status}`;
+
+      if (
+        response.status === 403 &&
+        isMutation &&
+        !options.skipCsrfRetry &&
+        String(message).toLowerCase().includes('csrf')
+      ) {
+        cachedCsrfToken = '';
+        const freshCsrf = await fetchFreshCsrfToken();
+        return apiRequest(endpoint, {
+          ...options,
+          skipCsrfRetry: true,
+          _retryCsrfToken: freshCsrf,
+        });
+      }
+
       const error = new Error(message);
       error.status = response.status;
       throw error;
     }
 
     return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const timeoutError = new Error(
+        'Request timed out while waiting for the server. Please try again.'
+      );
+      timeoutError.status = 408;
+      throw timeoutError;
+    }
+    throw err;
   } finally {
     clearTimeout(timeoutId);
   }

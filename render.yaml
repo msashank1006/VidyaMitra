@@ -3,26 +3,32 @@ services:
     name: vidyamitra-backend
     runtime: python
     rootDir: backend
-    plan: starter
+    plan: free
     numInstances: 1
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements-render.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health/db
-    disk:
-      name: vidyamitra-data
-      mountPath: /var/data
-      sizeGB: 5
     envVars:
       - key: APP_ENV
         value: production
       - key: DEBUG
         value: "False"
       - key: DATABASE_PATH
-        value: /var/data/vidyamitra.db
+        value: vidyamitra.db
       - key: UPLOAD_DIR
-        value: /var/data/uploads
+        value: /tmp/vidyamitra/uploads
+      - key: AVATAR_UPLOAD_DIR
+        value: /tmp/vidyamitra/uploads/avatars
       - key: CHROMA_PERSIST_DIRECTORY
-        value: /var/data/chroma_db
+        value: /tmp/vidyamitra/chroma_db
+      - key: AUTO_INDEX_KNOWLEDGE_ON_STARTUP
+        value: "False"
+      - key: EMBEDDING_PROVIDER
+        value: auto
+      - key: RAG_BACKEND
+        value: auto
+      - key: TRUST_PROXY_HEADERS
+        value: "True"
       - key: COOKIE_SECURE
         value: "True"
       - key: COOKIE_SAMESITE
@@ -30,4 +36,8 @@ services:
       - key: DEV_SMS_OUTBOX_ENABLED
         value: "False"
       - key: SMS_PROVIDER
-        value: msg91
+        value: msg91_widget
+      - key: FRONTEND_URL
+        value: https://vidya-mitra-kappa.vercel.app
+      - key: BACKEND_CORS_ORIGINS
+        value: https://vidya-mitra-kappa.vercel.app

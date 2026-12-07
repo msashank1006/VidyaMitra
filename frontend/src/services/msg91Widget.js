@@ -25,8 +25,17 @@ function extractSdkErrorMessage(err, fallback) {
   if (err?.pending) {
     return 'Please complete the CAPTCHA verification before requesting an OTP.';
   }
-  if (typeof err?.message === 'string' && err.message.trim()) return err.message;
-  if (typeof err?.data?.message === 'string' && err.data.message.trim()) return err.data.message;
+  const rawMessage =
+    (typeof err?.message === 'string' && err.message.trim()) ||
+    (typeof err?.data?.message === 'string' && err.data.message.trim()) ||
+    (typeof err?.error?.message === 'string' && err.error.message.trim()) ||
+    '';
+  if (rawMessage) {
+    if (rawMessage.toLowerCase().includes('already verified')) {
+      return 'This OTP was already verified with MSG91. Please request a new OTP if verification did not finish.';
+    }
+    return rawMessage;
+  }
   return fallback;
 }
 

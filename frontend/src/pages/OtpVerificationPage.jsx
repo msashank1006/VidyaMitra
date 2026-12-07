@@ -9,7 +9,7 @@ import {
   sendOtp,
   verifyOtp,
 } from '../services/api';
-import { retryWidgetOtp, verifyWidgetOtp } from '../services/msg91Widget';
+import { retryWidgetOtp, verifyWidgetOtp, ensureMsg91WidgetReady } from '../services/msg91Widget';
 
 const VERIFY_CAPTCHA_ID = 'msg91-verify-captcha';
 
@@ -40,6 +40,7 @@ export default function OtpVerificationPage() {
   const [cooldown, setCooldown] = useState(state.resendCooldownSeconds ?? 60);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
+  const [verifiedWidgetAuth, setVerifiedWidgetAuth] = useState(null);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
@@ -51,17 +52,49 @@ export default function OtpVerificationPage() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    if (otpMode !== 'msg91_widget') return undefined;
+    (async () => {
+      try {
+        let activeConfig = widgetConfig;
+        if (!activeConfig.widgetId || !activeConfig.widgetTokenAuth) {
+          const cfg = await getOtpConfig();
+          if (!active || !cfg) return;
+          activeConfig = {
+            widgetId: cfg.widget_id || '',
+            widgetTokenAuth: cfg.widget_token_auth || '',
+          };
+          setWidgetConfig(activeConfig);
+        }
+        if (activeConfig.widgetId && activeConfig.widgetTokenAuth) {
+          await ensureMsg91WidgetReady({
+            widgetId: activeConfig.widgetId,
+            tokenAuth: activeConfig.widgetTokenAuth,
+            captchaRenderId: VERIFY_CAPTCHA_ID,
+          });
+        }
+      } catch {
+        // Non-blocking pre-mount; interactive actions surface actionable errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [otpMode, widgetConfig.widgetId, widgetConfig.widgetTokenAuth]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
     setError('');
     setInfo('');
 
+    const trimmedOtp = otp.trim();
     if (!challengeId) {
       setError('No active verification challenge found. Please restart the process.');
       return;
     }
-    if (!/^\d{6}$/.test(otp.trim())) {
+    if (!/^\d{6}$/.test(trimmedOtp)) {
       setError('Please enter a valid 6-digit numeric OTP.');
       return;
     }
@@ -70,30 +103,46 @@ export default function OtpVerificationPage() {
     try {
       let result;
       if (otpMode === 'msg91_widget') {
-        let activeConfig = widgetConfig;
-        if (!activeConfig.widgetId || !activeConfig.widgetTokenAuth) {
-          const cfg = await getOtpConfig().catch(() => null);
-          activeConfig = {
-            widgetId: cfg?.widget_id || '',
-            widgetTokenAuth: cfg?.widget_token_auth || '',
-          };
-          setWidgetConfig(activeConfig);
+        let accessToken =
+          verifiedWidgetAuth &&
+          verifiedWidgetAuth.challengeId === challengeId &&
+          verifiedWidgetAuth.otp === trimmedOtp
+            ? verifiedWidgetAuth.accessToken
+            : '';
+
+        if (!accessToken) {
+          let activeConfig = widgetConfig;
+          if (!activeConfig.widgetId || !activeConfig.widgetTokenAuth) {
+            const cfg = await getOtpConfig().catch(() => null);
+            activeConfig = {
+              widgetId: cfg?.widget_id || '',
+              widgetTokenAuth: cfg?.widget_token_auth || '',
+            };
+            setWidgetConfig(activeConfig);
+          }
+          const widgetVerify = await verifyWidgetOtp({
+            widgetId: activeConfig.widgetId,
+            tokenAuth: activeConfig.widgetTokenAuth,
+            otp: trimmedOtp,
+            reqId: widgetReqId,
+          });
+          accessToken = widgetVerify.accessToken;
+          setVerifiedWidgetAuth({
+            challengeId,
+            otp: trimmedOtp,
+            accessToken,
+          });
         }
-        const widgetVerify = await verifyWidgetOtp({
-          widgetId: activeConfig.widgetId,
-          tokenAuth: activeConfig.widgetTokenAuth,
-          otp: otp.trim(),
-          reqId: widgetReqId,
-        });
+
         result = await verifyOtp({
           challengeId,
-          msg91AccessToken: widgetVerify.accessToken,
+          msg91AccessToken: accessToken,
           purpose,
         });
       } else {
         result = await verifyOtp({
           challengeId,
-          otp: otp.trim(),
+          otp: trimmedOtp,
           purpose,
         });
       }
@@ -181,6 +230,7 @@ export default function OtpVerificationPage() {
       if (result.challenge_id) {
         setChallengeId(result.challenge_id);
       }
+      setVerifiedWidgetAuth(null);
       setExpiresIn(nextExpiresIn);
       setCooldown(nextCooldown);
       setInfo(result.message || 'A new verification code has been dispatched.');

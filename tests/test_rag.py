@@ -177,3 +177,28 @@ def test_production_rejects_weak_knowledge_admin_token():
     )
     with pytest.raises(ValueError):
         bad_prod.validate_security_config()
+
+
+def test_lightweight_rag_fallback_retrieves_without_chromadb():
+    from app.config import Settings
+    from app.rag.embeddings import LightweightHashEmbeddingProvider, cosine_similarity
+    from app.rag.knowledge_rag import list_indexed_documents, retrieve_relevant_chunks
+
+    embedder = LightweightHashEmbeddingProvider(dims=128)
+    vecs = embedder.embed_texts(["ATS resume keywords", "ATS resume keywords"])
+    assert len(vecs) == 2
+    assert len(vecs[0]) == 128
+    assert cosine_similarity(vecs[0], vecs[1]) == pytest.approx(1.0, abs=1e-4)
+
+    light_cfg = Settings(RAG_BACKEND="lightweight", EMBEDDING_PROVIDER="hash")
+    docs = list_indexed_documents(settings=light_cfg)
+    assert len(docs) >= 4
+
+    hits = retrieve_relevant_chunks(
+        "How should I format my resume for ATS?",
+        top_k=2,
+        settings=light_cfg,
+    )
+    assert len(hits) >= 1
+    assert hits[0]["source_name"] == "resume_and_ats_guide.txt"
+    assert 0.0 <= hits[0]["similarity"] <= 1.0

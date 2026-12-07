@@ -354,3 +354,139 @@ def test_json_validation_app_and_db_level(tmp_path):
                 """,
                 (rid, uid),
             )
+
+
+def test_turso_http_connection_crud_transactions_and_integrity_error(monkeypatch):
+    import json as _json
+    import httpx
+    from app.config import get_settings
+    from app.database.connection import TursoHttpConnection, db_transaction, is_using_turso
+
+    captured_requests = []
+    fail_constraint = {"active": False}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://vidyamitra-test.turso.io/v2/pipeline"
+        assert request.headers.get("authorization") == "Bearer test_turso_token_123"
+        body = _json.loads(request.content.decode("utf-8"))
+        captured_requests.append(body)
+
+        reqs = body.get("requests") or []
+        first_sql = (reqs[0].get("stmt") or {}).get("sql", "").upper()
+        if reqs[0].get("type") == "close":
+            return httpx.Response(200, json={"baton": None, "results": [{"type": "ok"}]})
+        if fail_constraint["active"] and first_sql.startswith("INSERT"):
+            return httpx.Response(
+                200,
+                json={
+                    "baton": "baton-1",
+                    "results": [
+                        {
+                            "type": "error",
+                            "error": {"message": "UNIQUE constraint failed: users.email"},
+                        }
+                    ],
+                },
+            )
+        if first_sql.startswith("SELECT"):
+            return httpx.Response(
+                200,
+                json={
+                    "baton": "baton-1",
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "type": "execute",
+                                "result": {
+                                    "cols": [{"name": "id"}, {"name": "email"}],
+                                    "rows": [
+                                        [
+                                            {"type": "integer", "value": "7"},
+                                            {"type": "text", "value": "turso@example.com"},
+                                        ]
+                                    ],
+                                    "affected_row_count": 0,
+                                },
+                            },
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "baton": "baton-1",
+                "results": [
+                    {
+                        "type": "ok",
+                        "response": {
+                            "type": "execute",
+                            "result": {
+                                "cols": [],
+                                "rows": [],
+                                "affected_row_count": 1,
+                                "last_insert_rowid": "7",
+                            },
+                        },
+                    }
+                ],
+            },
+        )
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(_handler))
+    conn = TursoHttpConnection(
+        database_url="libsql://vidyamitra-test.turso.io",
+        auth_token="test_turso_token_123",
+        client=mock_client,
+    )
+    try:
+        # PRAGMA WAL/busy_timeout are handled cleanly as local no-ops
+        conn.execute("PRAGMA journal_mode = WAL;")
+        cur = conn.execute(
+            "INSERT INTO users (email, is_active) VALUES (?, ?);",
+            ("turso@example.com", True),
+        )
+        assert cur.lastrowid == 7
+        assert cur.rowcount == 1
+
+        row = conn.execute("SELECT id, email FROM users WHERE id = ?;", (7,)).fetchone()
+        assert row["id"] == 7
+        assert row[1] == "turso@example.com"
+        assert dict(row) == {"id": 7, "email": "turso@example.com"}
+
+        # Ensure db_transaction uses commit & rollback cleanly over Turso
+        monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://vidyamitra-test.turso.io")
+        monkeypatch.setenv("TURSO_AUTH_TOKEN", "test_turso_token_123")
+        get_settings.cache_clear()
+        assert is_using_turso() is True
+    finally:
+        conn.close()
+        mock_client.close()
+        get_settings.cache_clear()
+
+    # Rollback + DatabaseIntegrityError mapping inside db_transaction
+    tx_client = httpx.Client(transport=httpx.MockTransport(_handler))
+    tx_conn = TursoHttpConnection(
+        database_url="libsql://vidyamitra-test.turso.io",
+        auth_token="test_turso_token_123",
+        client=tx_client,
+    )
+    import app.database.connection as conn_mod
+
+    monkeypatch.setattr(conn_mod, "get_db_connection", lambda db_path=None: tx_conn)
+    fail_constraint["active"] = True
+    try:
+        with pytest.raises(DatabaseIntegrityError):
+            with db_transaction() as c:
+                c.execute("INSERT INTO users (email) VALUES (?);", ("dup@example.com",))
+    finally:
+        tx_client.close()
+
+    sql_sequence = [
+        (r["requests"][0].get("stmt") or {}).get("sql", "")
+        for r in captured_requests
+        if r.get("requests") and r["requests"][0].get("type") == "execute"
+    ]
+    assert "BEGIN IMMEDIATE" in sql_sequence
+    assert "ROLLBACK" in sql_sequence

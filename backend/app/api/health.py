@@ -56,7 +56,7 @@ def database_health_check() -> DatabaseHealthResponse:
 
     return DatabaseHealthResponse(
         status="ready",
-        database="sqlite",
+        database=str(db_status.get("database") or "sqlite"),
         schema_version=int(db_status.get("schema_version", 0)),
         timestamp=datetime.now(timezone.utc).isoformat(),
     )

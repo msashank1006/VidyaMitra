@@ -38,6 +38,10 @@ class SMSProviderError(Exception):
     """Raised when an SMS provider fails or rejects a request."""
 
 
+class SMSGatewayConfigError(SMSProviderError):
+    """Raised when MSG91 rejects requests due to AuthKey or IP Security configuration."""
+
+
 class WidgetTokenRejectedError(SMSProviderError):
     """Raised when MSG91 rejects a widget verification access token as invalid or expired."""
 
@@ -423,9 +427,30 @@ class Msg91WidgetVerifier:
             logger.error("MSG91 widget verifyAccessToken server error status=%s", response.status_code)
             raise SMSProviderError(f"MSG91 verification gateway returned HTTP {response.status_code}.")
 
+        err_msg = str(data.get("message") or response.reason_phrase or "")
+        err_lower = err_msg.lower()
+        msg_code = str(data.get("code") or "").strip()
+
+        if "ipblocked" in err_lower or "ip blocked" in err_lower or response.status_code == 418:
+            logger.error("MSG91 IPBlocked on verifyAccessToken (status=%s)", response.status_code)
+            raise SMSGatewayConfigError(
+                "MSG91 IPBlocked: Render's current outbound IP is not whitelisted in MSG91 AuthKey IP Security."
+            )
+
+        if (
+            "authenticationfailure" in err_lower
+            or "authentication failure" in err_lower
+            or "invalid authkey" in err_lower
+            or msg_code in ("401", "418")
+            or response.status_code in (401, 403)
+        ):
+            logger.error("MSG91 AuthenticationFailure on verifyAccessToken (status=%s)", response.status_code)
+            raise SMSGatewayConfigError(
+                "MSG91 AuthenticationFailure: Server MSG91_AUTH_KEY is invalid, mismatched, or lacks OTP Widget permissions."
+            )
+
         if response.status_code >= 400 or str(data.get("type", "")).lower() != "success":
-            err_msg = str(data.get("message") or response.reason_phrase or "Token rejected")
-            logger.warning("MSG91 widget token rejected status=%s reason=%s", response.status_code, err_msg)
+            logger.warning("MSG91 widget token rejected status=%s reason=%s", response.status_code, err_msg or "Token rejected")
             raise WidgetTokenRejectedError("Invalid or expired verification token.")
 
         return _normalize_verified_mobile(str(data.get("message") or ""))

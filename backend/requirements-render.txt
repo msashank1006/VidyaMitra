@@ -1,0 +1,28 @@
+# Lean production dependencies for Render Free (512 MB RAM, ephemeral FS).
+# Keeps full AI features (Groq LLM/Whisper, Turso HTTP SQLite, PDF/DOCX resumes,
+# avatar processing, Argon2id/JWT/CSRF auth) without PyTorch/ChromaDB startup bloat.
+fastapi==0.165.1
+starlette==1.10.0
+uvicorn==0.55.0
+httptools==0.9.0
+h11==0.16.0
+anyio==4.16.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+pydantic_core==2.50.5
+python-dotenv==1.2.4
+python-multipart==0.0.34
+email-validator==2.4.0
+dnspython==2.9.2
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+PyJWT==2.15.1
+phonenumbers==9.0.45
+httpx==0.29.0
+httpcore==1.0.9
+certifi==2026.11.20
+pypdf==7.2.0
+python-docx==1.2.0
+lxml==6.2.1
+pillow==13.0.0
+langchain-text-splitters==1.2.0
