@@ -658,4 +658,61 @@ describe('VidyaMitra Frontend Authentication', () => {
     expect(seenCsrfHeaders[0]).toBe('stale_csrf_000');
     expect(seenCsrfHeaders[1]).toBe('fresh_csrf_999');
   });
+
+  it('renders inline OTP verification section on /forgot-password and navigates to /reset-password upon verification', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, '');
+      if (path === '/api/auth/csrf') {
+        return { ok: true, status: 200, json: async () => ({ csrf_token: 'csrf123' }) };
+      }
+      if (path === '/api/auth/me' || path === '/api/auth/refresh') {
+        return { ok: false, status: 401, json: async () => ({ detail: 'Unauthenticated' }) };
+      }
+      if (path === '/api/auth/otp-config') {
+        return { ok: true, status: 200, json: async () => ({ otp_mode: 'test_local' }) };
+      }
+      if (path === '/api/auth/forgot-password') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: 'Recovery OTP dispatched.',
+            challenge_id: 'chal-fp-inline-1',
+            expires_in_seconds: 300,
+            resend_cooldown_seconds: 60,
+            otp_mode: 'test_local',
+          }),
+        };
+      }
+      if (path === '/api/auth/verify-otp') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: 'OTP verified.',
+            reset_token: 'reset-tok-inline-123456',
+            reset_expires_in_seconds: 600,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+
+    renderAppAt(['/forgot-password']);
+    await user.type(screen.getByLabelText(/registered email address/i), 'student@example.com');
+    await user.click(screen.getByRole('button', { name: /send recovery otp/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /enter recovery otp/i })).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText(/6-digit otp/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/6-digit otp/i), '123456');
+    await user.click(screen.getByRole('button', { name: /verify otp & continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /set new password/i })).toBeInTheDocument();
+    });
+  });
 });

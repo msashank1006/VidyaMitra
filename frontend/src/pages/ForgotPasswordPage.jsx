@@ -1,20 +1,30 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { KeyRound } from 'lucide-react';
+import { KeyRound, ShieldCheck } from 'lucide-react';
 import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import {
   confirmOtpDispatched,
   forgotPassword,
   getOtpConfig,
   reportOtpDispatchFailed,
+  sendOtp,
+  verifyOtp,
 } from '../services/api';
 import {
   ensureMsg91WidgetReady,
   getWidgetCaptchaState,
+  retryWidgetOtp,
   sendWidgetOtp,
+  verifyWidgetOtp,
 } from '../services/msg91Widget';
 
 const FORGOT_CAPTCHA_ID = 'msg91-forgot-captcha';
+
+function formatCountdown(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 export default function ForgotPasswordPage() {
   const navigate = useNavigate();
@@ -26,6 +36,28 @@ export default function ForgotPasswordPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+
+  // Inline OTP verification section state
+  const [otpStepOpen, setOtpStepOpen] = useState(false);
+  const [challengeId, setChallengeId] = useState('');
+  const [activeOtpMode, setActiveOtpMode] = useState('test_local');
+  const [widgetReqId, setWidgetReqId] = useState('');
+  const [verifiedMobile, setVerifiedMobile] = useState('');
+  const [otp, setOtp] = useState('');
+  const [expiresIn, setExpiresIn] = useState(300);
+  const [cooldown, setCooldown] = useState(60);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [resendingOtp, setResendingOtp] = useState(false);
+  const [verifiedWidgetAuth, setVerifiedWidgetAuth] = useState(null);
+
+  useEffect(() => {
+    if (!otpStepOpen) return undefined;
+    const timer = setInterval(() => {
+      setExpiresIn((prev) => (prev > 0 ? prev - 1 : 0));
+      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [otpStepOpen]);
 
   useEffect(() => {
     let active = true;
@@ -107,58 +139,199 @@ export default function ForgotPasswordPage() {
         email: email.trim(),
         ...(isWidgetMode ? { mobileNumber: fullMobile } : {}),
       });
-      if (result.challenge_id) {
-        const navState = {
-          challengeId: result.challenge_id,
-          purpose: 'password_reset',
-          expiresInSeconds: result.expires_in_seconds,
-          resendCooldownSeconds: result.resend_cooldown_seconds,
-          otpMode: result.otp_mode || otpConfig.otp_mode || 'test_local',
-        };
 
-        if (navState.otpMode === 'msg91_widget') {
-          let widgetResult;
-          try {
-            widgetResult = await sendWidgetOtp({
-              widgetId: otpConfig.widget_id,
-              tokenAuth: otpConfig.widget_token_auth,
-              captchaRenderId: FORGOT_CAPTCHA_ID,
-              mobileNumber: fullMobile,
-            });
-          } catch (sdkErr) {
-            await reportOtpDispatchFailed({
-              challengeId: result.challenge_id,
-              purpose: 'password_reset',
-            }).catch(() => {});
-            throw sdkErr;
-          }
+      const resolvedMode = result.otp_mode || otpConfig.otp_mode || 'test_local';
+      let nextExpiresIn = result.expires_in_seconds ?? 300;
+      let nextCooldown = result.resend_cooldown_seconds ?? 60;
+      let nextReqId = '';
 
-          const confirmed = await confirmOtpDispatched({
+      if (result.challenge_id && resolvedMode === 'msg91_widget') {
+        let widgetResult;
+        try {
+          widgetResult = await sendWidgetOtp({
+            widgetId: otpConfig.widget_id,
+            tokenAuth: otpConfig.widget_token_auth,
+            captchaRenderId: FORGOT_CAPTCHA_ID,
+            mobileNumber: fullMobile,
+          });
+        } catch (sdkErr) {
+          await reportOtpDispatchFailed({
             challengeId: result.challenge_id,
             purpose: 'password_reset',
-            widgetReqId: widgetResult.reqId,
-          }).catch(() => null);
-
-          navState.expiresInSeconds = confirmed?.expires_in_seconds ?? navState.expiresInSeconds;
-          navState.resendCooldownSeconds =
-            confirmed?.resend_cooldown_seconds ?? navState.resendCooldownSeconds;
-          navState.widgetReqId = widgetResult.reqId;
-          navState.widgetId = otpConfig.widget_id;
-          navState.widgetTokenAuth = otpConfig.widget_token_auth;
-          navState.mobileNumber = fullMobile;
+          }).catch(() => {});
+          throw sdkErr;
         }
 
-        navigate('/verify-otp', { state: navState });
-      } else {
-        setStatusMessage(
-          result.message ||
-            'If an eligible account exists for this email, a recovery OTP has been sent to its registered mobile number.'
-        );
+        const confirmed = await confirmOtpDispatched({
+          challengeId: result.challenge_id,
+          purpose: 'password_reset',
+          widgetReqId: widgetResult.reqId,
+        }).catch(() => null);
+
+        nextExpiresIn = confirmed?.expires_in_seconds ?? nextExpiresIn;
+        nextCooldown = confirmed?.resend_cooldown_seconds ?? nextCooldown;
+        nextReqId = widgetResult.reqId || '';
       }
+
+      setChallengeId(result.challenge_id || '');
+      setActiveOtpMode(resolvedMode);
+      setWidgetReqId(nextReqId);
+      setVerifiedMobile(fullMobile);
+      setVerifiedWidgetAuth(null);
+      setOtp('');
+      setExpiresIn(nextExpiresIn);
+      setCooldown(nextCooldown);
+      setOtpStepOpen(true);
+      setStatusMessage(
+        result.challenge_id
+          ? 'Recovery OTP sent. Enter the 6-digit verification code below to reset your password.'
+          : result.message ||
+              'If an eligible account exists for this email, a recovery OTP has been sent to its registered mobile number.'
+      );
     } catch (err) {
       setError(err.message || 'Unable to process recovery request right now.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (verifyingOtp) return;
+    setError('');
+
+    const trimmedOtp = otp.trim();
+    if (!/^\d{6}$/.test(trimmedOtp)) {
+      setError('Please enter a valid 6-digit numeric OTP.');
+      return;
+    }
+
+    if (!challengeId) {
+      setError(
+        'Invalid or expired recovery OTP. Confirm your email and mobile are registered and mobile-verified, or create a new account first.'
+      );
+      return;
+    }
+
+    setVerifyingOtp(true);
+    try {
+      let result;
+      if (activeOtpMode === 'msg91_widget') {
+        let accessToken =
+          verifiedWidgetAuth &&
+          verifiedWidgetAuth.challengeId === challengeId &&
+          verifiedWidgetAuth.otp === trimmedOtp
+            ? verifiedWidgetAuth.accessToken
+            : '';
+
+        if (!accessToken) {
+          let activeCfg = otpConfig;
+          if (!activeCfg.widget_id || !activeCfg.widget_token_auth) {
+            const cfg = await getOtpConfig().catch(() => null);
+            if (cfg?.otp_mode) {
+              activeCfg = cfg;
+              setOtpConfig(cfg);
+            }
+          }
+          const widgetVerify = await verifyWidgetOtp({
+            widgetId: activeCfg.widget_id,
+            tokenAuth: activeCfg.widget_token_auth,
+            otp: trimmedOtp,
+            reqId: widgetReqId,
+          });
+          accessToken = widgetVerify.accessToken;
+          setVerifiedWidgetAuth({
+            challengeId,
+            otp: trimmedOtp,
+            accessToken,
+          });
+        }
+
+        result = await verifyOtp({
+          challengeId,
+          msg91AccessToken: accessToken,
+          purpose: 'password_reset',
+        });
+      } else {
+        result = await verifyOtp({
+          challengeId,
+          otp: trimmedOtp,
+          purpose: 'password_reset',
+        });
+      }
+
+      navigate('/reset-password', {
+        replace: true,
+        state: {
+          resetToken: result.reset_token,
+          expiresInSeconds: result.reset_expires_in_seconds,
+        },
+      });
+    } catch (err) {
+      setError(err.message || 'OTP verification failed.');
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendingOtp || cooldown > 0) return;
+    setError('');
+    setResendingOtp(true);
+    try {
+      if (!challengeId) {
+        await handleSubmit({ preventDefault: () => {} });
+        return;
+      }
+
+      const result = await sendOtp({ challengeId, purpose: 'password_reset' });
+      const resolvedMode = result.otp_mode || activeOtpMode;
+      let nextExpiresIn = result.expires_in_seconds ?? 300;
+      let nextCooldown = result.resend_cooldown_seconds ?? 60;
+      const nextChallengeId = result.challenge_id || challengeId;
+
+      if (resolvedMode === 'msg91_widget') {
+        let retryResult;
+        try {
+          retryResult = await retryWidgetOtp({
+            widgetId: otpConfig.widget_id,
+            tokenAuth: otpConfig.widget_token_auth,
+            captchaRenderId: FORGOT_CAPTCHA_ID,
+            reqId: widgetReqId,
+            mobileNumber: verifiedMobile,
+          });
+        } catch (sdkErr) {
+          await reportOtpDispatchFailed({
+            challengeId: nextChallengeId,
+            purpose: 'password_reset',
+          }).catch(() => {});
+          setCooldown(0);
+          throw sdkErr;
+        }
+
+        const confirmed = await confirmOtpDispatched({
+          challengeId: nextChallengeId,
+          purpose: 'password_reset',
+          widgetReqId: retryResult.reqId,
+        }).catch(() => null);
+
+        nextExpiresIn = confirmed?.expires_in_seconds ?? nextExpiresIn;
+        nextCooldown = confirmed?.resend_cooldown_seconds ?? nextCooldown;
+        if (retryResult.reqId) {
+          setWidgetReqId(retryResult.reqId);
+        }
+      }
+
+      setChallengeId(nextChallengeId);
+      setActiveOtpMode(resolvedMode);
+      setVerifiedWidgetAuth(null);
+      setExpiresIn(nextExpiresIn);
+      setCooldown(nextCooldown);
+      setStatusMessage(result.message || 'A new verification code has been dispatched.');
+    } catch (err) {
+      setError(err.message || 'Unable to resend OTP right now.');
+    } finally {
+      setResendingOtp(false);
     }
   };
 
@@ -246,9 +419,93 @@ export default function ForgotPasswordPage() {
           )}
 
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
-            {submitting ? 'Sending Recovery OTP...' : 'Send Recovery OTP'}
+            {submitting ? 'Sending Recovery OTP...' : otpStepOpen ? 'Request New OTP' : 'Send Recovery OTP'}
           </button>
         </form>
+
+        {otpStepOpen && (
+          <section
+            aria-label="Verify Recovery OTP"
+            style={{
+              marginTop: '1.25rem',
+              paddingTop: '1.15rem',
+              borderTop: '1px solid var(--border-color)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.65rem' }}>
+              <ShieldCheck size={16} color="var(--purple-600)" />
+              <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Enter Recovery OTP</h2>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '0.84rem',
+                color: 'var(--text-secondary)',
+                marginBottom: '0.85rem',
+                padding: '0.6rem 0.85rem',
+                background: 'var(--ice-white)',
+                border: '1px solid var(--border-color)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              <span>Expires in: <strong>{formatCountdown(expiresIn)}</strong></span>
+              <span>Resend in: <strong>{cooldown > 0 ? `${cooldown}s` : 'Ready'}</strong></span>
+            </div>
+
+            <form onSubmit={handleVerifyOtp}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="fp-otp-code">6-Digit OTP</label>
+                <input
+                  id="fp-otp-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  className="form-input"
+                  placeholder="Enter 6-digit OTP"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  style={{ letterSpacing: '0.25em', fontWeight: 700, fontSize: '1.05rem' }}
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                style={{ width: '100%', marginBottom: '0.65rem' }}
+                disabled={verifyingOtp || expiresIn === 0}
+              >
+                {verifyingOtp ? 'Verifying OTP...' : 'Verify OTP & Continue'}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ width: '100%' }}
+                onClick={handleResendOtp}
+                disabled={resendingOtp || cooldown > 0}
+              >
+                {resendingOtp
+                  ? 'Resending...'
+                  : cooldown > 0
+                    ? `Resend OTP (${cooldown}s)`
+                    : 'Resend OTP'}
+              </button>
+            </form>
+
+            {!challengeId && (
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.75rem', marginBottom: 0 }}>
+                Haven&apos;t registered yet?{' '}
+                <Link to="/register" style={{ color: 'var(--purple-600)', fontWeight: 600 }}>
+                  Create an account
+                </Link>
+              </p>
+            )}
+          </section>
+        )}
 
         <p style={{ textAlign: 'center', fontSize: '0.86rem', color: 'var(--text-secondary)', marginTop: '1.25rem', marginBottom: 0 }}>
           Remembered your password?{' '}
