@@ -659,9 +659,10 @@ describe('VidyaMitra Frontend Authentication', () => {
     expect(seenCsrfHeaders[1]).toBe('fresh_csrf_999');
   });
 
-  it('renders inline OTP verification section on /forgot-password and navigates to /reset-password upon verification', async () => {
+  it('completes inline OTP verification and inline new password reset on /forgot-password safely', async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const resetPayloads = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
       const path = String(url).replace(/^https?:\/\/[^/]+/, '');
       if (path === '/api/auth/csrf') {
         return { ok: true, status: 200, json: async () => ({ csrf_token: 'csrf123' }) };
@@ -696,6 +697,16 @@ describe('VidyaMitra Frontend Authentication', () => {
           }),
         };
       }
+      if (path === '/api/auth/reset-password') {
+        resetPayloads.push(JSON.parse(options.body));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: 'Password reset successful. Please sign in with your new password.',
+          }),
+        };
+      }
       return { ok: true, status: 200, json: async () => ({}) };
     });
 
@@ -706,7 +717,9 @@ describe('VidyaMitra Frontend Authentication', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /enter recovery otp/i })).toBeInTheDocument();
     });
-    expect(screen.getByLabelText(/6-digit otp/i)).toBeInTheDocument();
+
+    // Cannot see new password section before OTP verification
+    expect(screen.queryByRole('heading', { name: /set new password/i })).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/6-digit otp/i), '123456');
     await user.click(screen.getByRole('button', { name: /verify otp & continue/i }));
@@ -714,5 +727,25 @@ describe('VidyaMitra Frontend Authentication', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /set new password/i })).toBeInTheDocument();
     });
+
+    // Enforces 12+ character policy and matching confirmation inline
+    await user.type(screen.getByLabelText(/new password \(12\+ chars\)/i), 'StrongNewPass!2026');
+    await user.type(screen.getByLabelText(/confirm new password/i), 'DifferentPass!2026');
+    await user.click(screen.getByRole('button', { name: /reset password/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
+    expect(resetPayloads).toHaveLength(0);
+
+    await user.clear(screen.getByLabelText(/confirm new password/i));
+    await user.type(screen.getByLabelText(/confirm new password/i), 'StrongNewPass!2026');
+    await user.click(screen.getByRole('button', { name: /reset password/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    });
+    expect(resetPayloads).toEqual([
+      { reset_token: 'reset-tok-inline-123456', new_password: 'StrongNewPass!2026' },
+    ]);
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
   });
 });
