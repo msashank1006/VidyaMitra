@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import {
   confirmOtpDispatched,
   getOtpConfig,
@@ -191,6 +192,7 @@ export default function OtpVerificationPage() {
 
   return (
     <div className="auth-container">
+      <AuroraWaveBackdrop variant="auth" />
       <div className="auth-card">
         <h1 style={{ fontSize: '1.5rem', marginBottom: '0.35rem' }}>Mobile SMS OTP Verification</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1rem' }}>
@@ -203,10 +205,11 @@ export default function OtpVerificationPage() {
             display: 'flex',
             justifyContent: 'space-between',
             fontSize: '0.84rem',
-            color: 'var(--text-muted)',
+            color: 'var(--text-secondary)',
             marginBottom: '1rem',
-            padding: '0.6rem 0.85rem',
-            background: 'var(--bg-light)',
+            padding: '0.65rem 0.9rem',
+            background: 'var(--ice-white)',
+            border: '1px solid var(--border-color)',
             borderRadius: 'var(--radius-sm)',
           }}
         >
@@ -215,34 +218,13 @@ export default function OtpVerificationPage() {
         </div>
 
         {info && (
-          <div
-            role="status"
-            style={{
-              padding: '0.75rem 1rem',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--info-bg)',
-              color: 'var(--info)',
-              fontSize: '0.88rem',
-              marginBottom: '1rem',
-            }}
-          >
+          <div role="status" className="alert-banner alert-info">
             {info}
           </div>
         )}
 
         {error && (
-          <div
-            role="alert"
-            style={{
-              padding: '0.75rem 1rem',
-              borderRadius: 'var(--radius-sm)',
-              background: '#fef2f2',
-              color: '#b91c1c',
-              border: '1px solid #fecaca',
-              fontSize: '0.88rem',
-              marginBottom: '1rem',
-            }}
-          >
+          <div role="alert" className="alert-banner alert-error">
             {error}
           </div>
         )}

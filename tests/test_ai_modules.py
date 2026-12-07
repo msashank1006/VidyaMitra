@@ -102,7 +102,10 @@ def test_assistant_interview_career_and_progress_end_to_end(isolated_ai_env):
         ingest_knowledge_base()
         chat = client.post("/api/assistant/chat", headers={"X-CSRF-Token": csrf}, json={"message": "How should I format my resume?"})
         assert chat.status_code == 200
-        assert len(chat.json()["assistant_message"]["citations"]) >= 1
+        citations = chat.json()["assistant_message"]["citations"]
+        assert len(citations) >= 1
+        citation_keys = [(c["source_name"], c["category"]) for c in citations]
+        assert len(citation_keys) == len(set(citation_keys))
         assert len(client.get("/api/assistant/history").json()) == 2
         assert client.delete("/api/assistant/history", headers={"X-CSRF-Token": csrf}).status_code == 200
         assert client.get("/api/assistant/history").json() == []
@@ -154,3 +157,29 @@ def test_assistant_interview_career_and_progress_end_to_end(isolated_ai_env):
         assert pdata["total_tasks"] == 2
         assert pdata["task_completion_percentage"] == 50
         assert pdata["overall_preparation_percentage"] > 0
+
+
+def test_assistant_chart_sanitization_blocks_malformed_and_preserves_valid():
+    from app.api.assistant import sanitize_assistant_charts
+
+    raw = (
+        "Here is your comparison:\n\n"
+        "```chart\n"
+        '{"type":"bar","title":"Study Split","dataKind":"illustrative_example","xLabel":"Topic","yLabel":"Hours","data":[{"label":"DSA","value":6},{"label":"Projects","value":4}]}\n'
+        "```\n\n"
+        "```chart\n"
+        '{"type":"eval_js","title":"Bad","data":[{"label":"x","value":1}]}\n'
+        "```\n\n"
+        "```chart\n"
+        '{"type":"bar","title":"Bool Hack","data":[{"label":"x","value":true}]}\n'
+        "```\n\n"
+        "```chart\n"
+        "not valid json <script>alert(1)</script>\n"
+        "```"
+    )
+    cleaned = sanitize_assistant_charts(raw)
+    assert '"type":"bar"' in cleaned
+    assert "Study Split" in cleaned
+    assert "eval_js" not in cleaned
+    assert "Bool Hack" not in cleaned
+    assert "alert(1)" not in cleaned

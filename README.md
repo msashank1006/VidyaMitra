@@ -56,7 +56,8 @@ erDiagram
 
 ```text
 VidyaMitra/
-├── frontend/                  # React + Vite + Vitest UI (vercel.json included)
+├── frontend/                  # React + Vite + Recharts + Vitest UI (Midnight Aurora theme, vercel.json)
+│   ├── src/components/        # Layout, MidnightAuroraAssets, LoadingSkeleton, FormattedContent, charts/AnalyticsCharts
 ├── backend/                   # FastAPI REST API, sqlite3 database, AI & RAG services
 ├── knowledge_base/            # Curated career documents for ChromaDB ingestion
 ├── vector_storage/            # Local ChromaDB persistent storage (gitignored)

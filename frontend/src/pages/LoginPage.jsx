@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
+import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
@@ -40,42 +41,21 @@ export default function LoginPage() {
 
   return (
     <div className="auth-container">
+      <AuroraWaveBackdrop variant="auth" />
       <div className="auth-card">
-        <h1 style={{ fontSize: '1.5rem', marginBottom: '0.35rem' }}>Welcome Back</h1>
+        <h1 style={{ fontSize: '1.55rem', marginBottom: '0.35rem' }}>Welcome Back</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1.25rem' }}>
           Sign in to your VidyaMitra student account.
         </p>
 
         {successBanner && (
-          <div
-            role="status"
-            style={{
-              padding: '0.8rem 1rem',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--success-bg)',
-              color: 'var(--success)',
-              fontSize: '0.88rem',
-              marginBottom: '1rem',
-              fontWeight: 500,
-            }}
-          >
+          <div role="status" className="alert-banner alert-success">
             {successBanner}
           </div>
         )}
 
         {error && (
-          <div
-            role="alert"
-            style={{
-              padding: '0.8rem 1rem',
-              borderRadius: 'var(--radius-sm)',
-              background: '#fef2f2',
-              color: '#b91c1c',
-              border: '1px solid #fecaca',
-              fontSize: '0.88rem',
-              marginBottom: '1rem',
-            }}
-          >
+          <div role="alert" className="alert-banner alert-error">
             {error}
           </div>
         )}

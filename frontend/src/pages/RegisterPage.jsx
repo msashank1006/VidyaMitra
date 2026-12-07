@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
+import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import {
   confirmOtpDispatched,
   getOtpConfig,
@@ -185,25 +186,15 @@ export default function RegisterPage() {
 
   return (
     <div className="auth-container">
-      <div className="auth-card" style={{ maxWidth: '500px' }}>
-        <h1 style={{ fontSize: '1.5rem', marginBottom: '0.35rem' }}>Create Your Account</h1>
+      <AuroraWaveBackdrop variant="auth" />
+      <div className="auth-card" style={{ maxWidth: '510px' }}>
+        <h1 style={{ fontSize: '1.55rem', marginBottom: '0.35rem' }}>Create Your Account</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1.25rem' }}>
           Register to access resume evaluation, skill gap analysis, and career planning.
         </p>
 
         {error && (
-          <div
-            role="alert"
-            style={{
-              padding: '0.8rem 1rem',
-              borderRadius: 'var(--radius-sm)',
-              background: '#fef2f2',
-              color: '#b91c1c',
-              border: '1px solid #fecaca',
-              fontSize: '0.88rem',
-              marginBottom: '1rem',
-            }}
-          >
+          <div role="alert" className="alert-banner alert-error">
             {error}
           </div>
         )}

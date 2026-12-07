@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import {
+  CategoryBarChart,
+  CHART_COLORS,
+  DistributionDonutChart,
+  ScoreGaugeChart,
+  TrendLineChart,
+} from '../components/charts/AnalyticsCharts';
+import FormattedContent from '../components/FormattedContent';
+import { CardGridSkeleton } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
 import { listResumeReports } from '../services/api';
 
@@ -35,12 +44,47 @@ export default function ResumeReportPage() {
     return (
       <div>
         <PageHeader title="Resume Evaluation Report" subtitle="Loading evaluation reports..." />
-        <div className="card">Loading...</div>
+        <CardGridSkeleton count={3} height="190px" />
       </div>
     );
   }
 
   const r = selected?.report;
+
+  const rubricData = r
+    ? Object.entries(r.rubric_breakdown || {}).map(([key, val]) => ({
+        label: key.replaceAll('_', ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()),
+        value: Number(val || 0),
+        color: Number(val || 0) >= 75 ? CHART_COLORS.emerald : Number(val || 0) >= 50 ? CHART_COLORS.purple : CHART_COLORS.amber,
+      }))
+    : [];
+
+  const atsReadinessScore = r?.rubric_breakdown
+    ? Math.round(
+        (Number(r.rubric_breakdown.structure_and_organization || 0) +
+          Number(r.rubric_breakdown.clarity_and_readability || 0)) /
+          2
+      )
+    : null;
+
+  const resumeHistoryData = [...reports]
+    .reverse()
+    .map((item, idx) => ({
+      label: `#${idx + 1} ${item.target_role || item.original_filename}`.slice(0, 18),
+      score: Number(item.overall_score || 0),
+    }));
+
+  const feedbackBalanceData = r
+    ? [
+        { label: 'Strengths', value: r.strengths?.length || 0, color: CHART_COLORS.emerald },
+        {
+          label: 'Improvement Areas',
+          value: (r.weaknesses?.length || 0) + (r.improvement_suggestions?.length || 0),
+          color: CHART_COLORS.amber,
+        },
+        { label: 'Missing Info', value: r.missing_information?.length || 0, color: CHART_COLORS.rose },
+      ]
+    : [];
 
   return (
     <div>
@@ -55,7 +99,7 @@ export default function ResumeReportPage() {
       />
 
       {error && (
-        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+        <div role="alert" className="card alert-banner alert-error">
           {error}
         </div>
       )}
@@ -94,52 +138,83 @@ export default function ResumeReportPage() {
           )}
 
           <div className="grid-3" style={{ marginBottom: '1.25rem' }}>
-            <div className="card">
-              <div className="stat-label">Overall Rubric Score</div>
-              <div className="stat-value">{r.overall_score} / 100</div>
-              <span className="badge badge-purple">Model: {selected.model_used}</span>
-            </div>
-            <div className="card">
-              <div className="stat-label">Target Role</div>
-              <div className="stat-value" style={{ fontSize: '1.15rem' }}>{selected.target_role}</div>
-              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                {r.target_role_alignment}
-              </span>
-            </div>
-            <div className="card">
-              <div className="stat-label">ATS Compatibility Estimate</div>
-              <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0.4rem 0 0' }}>
-                {r.ats_compatibility_estimate}
-              </p>
-            </div>
+            <ScoreGaugeChart
+              title="Overall Resume Score"
+              subtitle={`Model: ${selected.model_used || 'GroqCloud'}`}
+              score={r.overall_score}
+              unit="/100"
+              summaryText={`Overall resume rubric score is ${r.overall_score} out of 100 for ${selected.target_role || 'your target role'}.`}
+            />
+            <ScoreGaugeChart
+              title="ATS Readability Index"
+              subtitle="Average of Structure & Clarity rubric scores"
+              score={atsReadinessScore}
+              unit="%"
+              color={CHART_COLORS.indigo}
+              summaryText={`ATS structure and readability average is ${atsReadinessScore}%. ${r.ats_compatibility_estimate}`}
+            />
+            <DistributionDonutChart
+              title="Feedback Distribution"
+              subtitle={`Target Role: ${selected.target_role || 'General'}`}
+              data={feedbackBalanceData}
+              summaryText={`${r.strengths?.length || 0} strengths, ${(r.weaknesses?.length || 0) + (r.improvement_suggestions?.length || 0)} improvement areas, and ${r.missing_information?.length || 0} missing info items identified.`}
+            />
           </div>
 
-          <div className="card" style={{ marginBottom: '1.25rem' }}>
-            <h2 className="card-title">Rubric Breakdown</h2>
-            <div className="grid-4">
-              {Object.entries(r.rubric_breakdown || {}).map(([key, val]) => (
-                <div key={key} style={{ padding: '0.6rem', background: 'var(--bg-light)', borderRadius: 'var(--radius-sm)' }}>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
-                    {key.replaceAll('_', ' ')}
-                  </div>
-                  <div style={{ fontWeight: 700, fontSize: '1.1rem' }}>{val}/100</div>
-                </div>
-              ))}
+          <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
+            <CategoryBarChart
+              title="Evaluation Category Scores"
+              subtitle="8-dimension resume rubric breakdown (0–100)"
+              data={rubricData}
+              layout="vertical"
+              primaryLabel="Score"
+              maxDomain={100}
+              height={280}
+              summaryText={`Category scores range across ${rubricData.length} rubric dimensions.`}
+            />
+            <TrendLineChart
+              title="Resume Score Improvement History"
+              subtitle="Chronological trend across your saved evaluations"
+              data={resumeHistoryData}
+              seriesLabel="Resume Score"
+              xLabel="Evaluation"
+              yLabel="Score"
+              height={280}
+              emptyMessage="Evaluate additional resumes to track score improvement."
+              summaryText={`Showing ${resumeHistoryData.length} saved resume evaluation(s).`}
+            />
+          </div>
+
+          <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
+            <div className="card card-pastel-lavender">
+              <div className="stat-label">Target Role Alignment</div>
+              <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--midnight-navy)', margin: '0.25rem 0' }}>
+                {selected.target_role || 'General'}
+              </div>
+              <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+                <FormattedContent text={r.target_role_alignment} compact />
+              </div>
+            </div>
+            <div className="card card-pastel-ice">
+              <div className="stat-label">ATS Compatibility Notes</div>
+              <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: '0.4rem 0 0' }}>
+                <FormattedContent text={r.ats_compatibility_estimate} compact />
+              </div>
             </div>
           </div>
 
           <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
-            <div className="card">
+            <div className="card card-pastel-mint">
               <h2 className="card-title">Strengths</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-                {r.strengths.map((s, i) => <li key={i}>{s}</li>)}
+                {r.strengths.map((s, i) => <li key={i}><FormattedContent text={s} compact /></li>)}
               </ul>
             </div>
-            <div className="card">
+            <div className="card card-pastel-peach">
               <h2 className="card-title">Weaknesses &amp; Missing Information</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-                {r.weaknesses.map((w, i) => <li key={`w-${i}`}>{w}</li>)}
-                {r.missing_information.map((m, i) => <li key={`m-${i}`}><em>Missing:</em> {m}</li>)}
+                {r.weaknesses.map((w, i) => <li key={`w-${i}`}><FormattedContent text={w} compact /></li>)}
+                {r.missing_information.map((m, i) => <li key={`m-${i}`}><em>Missing:</em> <FormattedContent text={m} compact /></li>)}
               </ul>
             </div>
           </div>
@@ -152,17 +227,19 @@ export default function ResumeReportPage() {
             </div>
             <div className="card">
               <h2 className="card-title">Suggested Resume Summary</h2>
-              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', margin: 0 }}>{r.suggested_summary}</p>
+              <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', margin: 0 }}>
+                <FormattedContent text={r.suggested_summary} compact />
+              </div>
             </div>
           </div>
 
           <div className="card">
             <h2 className="card-title">Improvement Suggestions &amp; Recommended Actions</h2>
             <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-              {r.formatting_recommendations.map((x, i) => <li key={`f-${i}`}>{x}</li>)}
-              {r.grammar_and_clarity.map((x, i) => <li key={`g-${i}`}>{x}</li>)}
-              {r.improvement_suggestions.map((x, i) => <li key={`s-${i}`}>{x}</li>)}
-              {r.recommended_actions.map((x, i) => <li key={`a-${i}`}><strong>Action:</strong> {x}</li>)}
+              {r.formatting_recommendations.map((x, i) => <li key={`f-${i}`}><FormattedContent text={x} compact /></li>)}
+              {r.grammar_and_clarity.map((x, i) => <li key={`g-${i}`}><FormattedContent text={x} compact /></li>)}
+              {r.improvement_suggestions.map((x, i) => <li key={`s-${i}`}><FormattedContent text={x} compact /></li>)}
+              {r.recommended_actions.map((x, i) => <li key={`a-${i}`}><strong>Action:</strong> <FormattedContent text={x} compact /></li>)}
             </ul>
           </div>
         </>

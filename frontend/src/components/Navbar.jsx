@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { BrandLogoMark } from './MidnightAuroraAssets';
 
 export default function Navbar({ showMenuButton = false, isSidebarOpen = false, onToggleSidebar }) {
   const { isAuthenticated, user, logout } = useAuth();
@@ -25,7 +26,7 @@ export default function Navbar({ showMenuButton = false, isSidebarOpen = false, 
           </button>
         )}
         <Link to="/" className="brand">
-          <span className="brand-badge">VM</span>
+          <BrandLogoMark />
           <span>VidyaMitra</span>
         </Link>
       </div>
@@ -36,14 +37,15 @@ export default function Navbar({ showMenuButton = false, isSidebarOpen = false, 
             <Link to="/dashboard" className="nav-pill">
               Dashboard
             </Link>
-            <span className="nav-pill" style={{ opacity: 0.85, cursor: 'default' }}>
-              {user?.full_name}
+            <span className="nav-pill nav-pill-user">
+              <span className="nav-pill-dot" aria-hidden="true" />
+              <span>{user?.full_name}</span>
             </span>
             <button
               type="button"
               onClick={handleLogout}
               className="nav-pill nav-pill-primary"
-              style={{ border: 'none', cursor: 'pointer' }}
+              style={{ cursor: 'pointer' }}
             >
               Logout
             </button>

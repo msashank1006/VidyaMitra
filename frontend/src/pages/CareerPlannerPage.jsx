@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AutocompleteInput from '../components/AutocompleteInput';
+import { CategoryBarChart, CHART_COLORS } from '../components/charts/AnalyticsCharts';
+import { SkeletonBlock } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
 import { TARGET_ROLES } from '../data/profileSuggestions';
 import { generateCareerRoadmap, listCareerPlans } from '../services/api';
@@ -47,7 +49,7 @@ export default function CareerPlannerPage() {
       />
 
       {error && (
-        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+        <div role="alert" className="card alert-banner alert-error">
           {error}
         </div>
       )}
@@ -84,7 +86,10 @@ export default function CareerPlannerPage() {
         <div className="card">
           <h2 className="card-title">Saved Career Plans ({plans.length})</h2>
           {loading ? (
-            <p style={{ color: 'var(--text-muted)' }}>Loading plans...</p>
+            <div role="status" aria-label="Loading plans" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              <SkeletonBlock width="100%" height="50px" />
+              <SkeletonBlock width="100%" height="50px" />
+            </div>
           ) : plans.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0 }}>
               No career plans generated yet.
@@ -124,6 +129,24 @@ export default function CareerPlannerPage() {
           )}
         </div>
       </div>
+
+      {plans.length > 0 && (
+        <div style={{ marginTop: '1.25rem' }}>
+          <CategoryBarChart
+            title="Career Roadmap Completion Progress"
+            subtitle="Task completion percentage across your saved roadmaps"
+            data={plans.map((p) => ({
+              label: p.recommended_role.slice(0, 22),
+              value: Number(p.completion_percentage || 0),
+              color: CHART_COLORS.purple,
+            }))}
+            primaryLabel="Completion %"
+            maxDomain={100}
+            yLabel="%"
+            summaryText={plans.map((p) => `${p.recommended_role}: ${p.completion_percentage}%`).join(', ')}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -72,7 +72,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     `sidebar-link ${isActive ? 'active' : ''}`
                   }
                 >
-                  <Icon size={18} />
+                  <Icon size={18} className="sidebar-link-icon" />
                   <span>{item.label}</span>
                 </NavLink>
               );

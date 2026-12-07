@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
+import { AuroraWaveBackdrop } from '../components/MidnightAuroraAssets';
 import { resetPassword } from '../services/api';
 
 export default function ResetPasswordPage() {
@@ -54,25 +55,15 @@ export default function ResetPasswordPage() {
 
   return (
     <div className="auth-container">
+      <AuroraWaveBackdrop variant="auth" />
       <div className="auth-card">
-        <h1 style={{ fontSize: '1.5rem', marginBottom: '0.35rem' }}>Set New Password</h1>
+        <h1 style={{ fontSize: '1.55rem', marginBottom: '0.35rem' }}>Set New Password</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginBottom: '1.25rem' }}>
           Choose a strong password of at least 12 characters. All previous sessions will be signed out.
         </p>
 
         {error && (
-          <div
-            role="alert"
-            style={{
-              padding: '0.8rem 1rem',
-              borderRadius: 'var(--radius-sm)',
-              background: '#fef2f2',
-              color: '#b91c1c',
-              border: '1px solid #fecaca',
-              fontSize: '0.88rem',
-              marginBottom: '1rem',
-            }}
-          >
+          <div role="alert" className="alert-banner alert-error">
             {error}
           </div>
         )}

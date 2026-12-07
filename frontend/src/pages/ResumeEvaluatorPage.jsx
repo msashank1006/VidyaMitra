@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UploadCloud, FileText, Trash2, Eye, Sparkles } from 'lucide-react';
+import { TrendLineChart } from '../components/charts/AnalyticsCharts';
+import { SkeletonBlock } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
-import { analyzeResume, deleteResume, getResumeDetail, listResumes, uploadResume } from '../services/api';
+import {
+  analyzeResume,
+  deleteResume,
+  getResumeDetail,
+  listResumeReports,
+  listResumes,
+  uploadResume,
+} from '../services/api';
 
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
@@ -13,6 +22,7 @@ export default function ResumeEvaluatorPage() {
   const [analyzingId, setAnalyzingId] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [resumes, setResumes] = useState([]);
+  const [reports, setReports] = useState([]);
   const [activePreview, setActivePreview] = useState(null);
   const [loadingList, setLoadingList] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -22,8 +32,12 @@ export default function ResumeEvaluatorPage() {
   const loadResumes = useCallback(async () => {
     setLoadingList(true);
     try {
-      const data = await listResumes();
+      const [data, reportList] = await Promise.all([
+        listResumes(),
+        listResumeReports().catch(() => []),
+      ]);
       setResumes(data || []);
+      setReports(Array.isArray(reportList) ? reportList : []);
     } catch (err) {
       setError(err.message || 'Unable to load resume history.');
     } finally {
@@ -124,33 +138,13 @@ export default function ResumeEvaluatorPage() {
       />
 
       {success && (
-        <div
-          role="status"
-          style={{
-            padding: '0.85rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            background: 'var(--success-bg)',
-            color: 'var(--success)',
-            marginBottom: '1rem',
-            fontWeight: 500,
-          }}
-        >
+        <div role="status" className="alert-banner alert-success">
           {success}
         </div>
       )}
 
       {error && (
-        <div
-          role="alert"
-          style={{
-            padding: '0.85rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            background: '#fef2f2',
-            color: '#b91c1c',
-            border: '1px solid #fecaca',
-            marginBottom: '1rem',
-          }}
-        >
+        <div role="alert" className="alert-banner alert-error">
           {error}
         </div>
       )}
@@ -170,12 +164,13 @@ export default function ResumeEvaluatorPage() {
               validateAndSelect(e.dataTransfer.files?.[0] || null);
             }}
             style={{
-              border: `2px dashed ${dragging ? 'var(--purple-600)' : 'var(--border-color)'}`,
+              border: `2px dashed ${dragging ? 'var(--electric-purple)' : 'rgba(139, 92, 246, 0.35)'}`,
               borderRadius: 'var(--radius-md)',
               padding: '2rem 1rem',
               textAlign: 'center',
               marginBottom: '1rem',
-              background: dragging ? 'var(--purple-50)' : 'var(--bg-light)',
+              background: dragging ? 'var(--soft-lavender)' : 'var(--ice-white)',
+              transition: 'border-color 180ms ease, background 180ms ease',
             }}
           >
             <UploadCloud size={32} color="var(--purple-600)" style={{ marginBottom: '0.5rem' }} />
@@ -218,7 +213,10 @@ export default function ResumeEvaluatorPage() {
             />
           </div>
           {loadingList ? (
-            <p style={{ color: 'var(--text-muted)' }}>Loading resumes...</p>
+            <div role="status" aria-label="Loading resumes" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              <SkeletonBlock width="100%" height="52px" />
+              <SkeletonBlock width="100%" height="52px" />
+            </div>
           ) : resumes.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
               No resumes uploaded yet.
@@ -284,6 +282,23 @@ export default function ResumeEvaluatorPage() {
           )}
         </div>
       </div>
+
+      {reports.length > 0 && (
+        <div style={{ marginTop: '1.25rem' }}>
+          <TrendLineChart
+            title="Resume Evaluation Score History"
+            subtitle="Scores from your previous resume analyses"
+            data={[...reports].reverse().map((item, idx) => ({
+              label: `#${idx + 1} ${item.target_role || item.original_filename}`.slice(0, 18),
+              score: Number(item.overall_score || 0),
+            }))}
+            seriesLabel="Overall Score"
+            xLabel="Evaluation"
+            yLabel="Score"
+            summaryText={`${reports.length} resume evaluation(s) recorded; latest score ${reports[0].overall_score}/100.`}
+          />
+        </div>
+      )}
 
       {activePreview && (
         <div className="card">

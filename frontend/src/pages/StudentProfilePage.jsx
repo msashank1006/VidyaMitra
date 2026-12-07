@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, RefreshCw } from 'lucide-react';
 import AutocompleteInput from '../components/AutocompleteInput';
+import { CardGridSkeleton } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -204,7 +205,7 @@ export default function StudentProfilePage() {
     return (
       <div>
         <PageHeader title="Student Profile" subtitle="Loading your profile..." />
-        <div className="card">Loading profile details...</div>
+        <CardGridSkeleton count={2} height="220px" />
       </div>
     );
   }
@@ -223,10 +224,10 @@ export default function StudentProfilePage() {
       />
 
       {/* Profile Completion Card */}
-      <div className="card" style={{ marginBottom: '1.25rem' }}>
+      <div className="card card-pastel-lavender" style={{ marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
           <strong>Profile Completion: {completion.percentage}%</strong>
-          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
             {completion.completed_fields} / {completion.total_fields} fields
           </span>
         </div>
@@ -235,15 +236,10 @@ export default function StudentProfilePage() {
           aria-valuenow={completion.percentage}
           aria-valuemin={0}
           aria-valuemax={100}
-          style={{ width: '100%', height: '8px', background: 'var(--border-color)', borderRadius: '999px', overflow: 'hidden' }}
+          className="progress-track"
+          style={{ height: '9px' }}
         >
-          <div
-            style={{
-              width: `${completion.percentage}%`,
-              height: '100%',
-              background: 'linear-gradient(90deg, var(--purple-600), #4f46e5)',
-            }}
-          />
+          <div className="progress-fill" style={{ width: `${completion.percentage}%` }} />
         </div>
         {completion.missing_suggestions.length > 0 && (
           <p style={{ margin: '0.65rem 0 0', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
@@ -259,33 +255,13 @@ export default function StudentProfilePage() {
       )}
 
       {success && (
-        <div
-          role="status"
-          style={{
-            padding: '0.85rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            background: 'var(--success-bg)',
-            color: 'var(--success)',
-            marginBottom: '1rem',
-            fontWeight: 500,
-          }}
-        >
+        <div role="status" className="alert-banner alert-success">
           {success}
         </div>
       )}
 
       {error && (
-        <div
-          role="alert"
-          style={{
-            padding: '0.85rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            background: '#fef2f2',
-            color: '#b91c1c',
-            border: '1px solid #fecaca',
-            marginBottom: '1rem',
-          }}
-        >
+        <div role="alert" className="alert-banner alert-error">
           {error}
         </div>
       )}

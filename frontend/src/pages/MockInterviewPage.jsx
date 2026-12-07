@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { CategoryBarChart, CHART_COLORS } from '../components/charts/AnalyticsCharts';
+import FormattedContent from '../components/FormattedContent';
 import PageHeader from '../components/PageHeader';
 import { getInterviewHistory, submitInterviewAnswer } from '../services/api';
 
@@ -66,7 +68,7 @@ export default function MockInterviewPage() {
       />
 
       {error && (
-        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+        <div role="alert" className="card alert-banner alert-error">
           {error}
         </div>
       )}
@@ -94,9 +96,9 @@ export default function MockInterviewPage() {
             <span className="badge badge-purple" style={{ marginBottom: '0.75rem' }}>
               Question {currentQ.question_number} of {questions.length}
             </span>
-            <p style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--navy-900)' }}>
-              {currentQ.question_text}
-            </p>
+            <div style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--navy-900)', marginBottom: '0.75rem' }}>
+              <FormattedContent text={currentQ.question_text} compact />
+            </div>
 
             {currentQ.user_answer ? (
               <div>
@@ -139,20 +141,33 @@ export default function MockInterviewPage() {
               </p>
             ) : (
               <div>
-                <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--purple-600)', marginBottom: '0.75rem' }}>
+                <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--royal-indigo)', marginBottom: '0.75rem' }}>
                   Score: {currentQ.evaluation.score} / 100
                 </div>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                  Correctness: {currentQ.evaluation.rubric.correctness} • Relevance: {currentQ.evaluation.rubric.relevance} • Clarity: {currentQ.evaluation.rubric.clarity} • Completeness: {currentQ.evaluation.rubric.completeness}
-                </p>
+                <div style={{ marginBottom: '0.85rem' }}>
+                  <CategoryBarChart
+                    title="Answer Rubric Breakdown"
+                    data={[
+                      { label: 'Correctness', value: currentQ.evaluation.rubric.correctness, color: CHART_COLORS.purple },
+                      { label: 'Relevance', value: currentQ.evaluation.rubric.relevance, color: CHART_COLORS.indigo },
+                      { label: 'Clarity', value: currentQ.evaluation.rubric.clarity, color: CHART_COLORS.emerald },
+                      { label: 'Completeness', value: currentQ.evaluation.rubric.completeness, color: CHART_COLORS.navy },
+                    ]}
+                    layout="vertical"
+                    primaryLabel="Score"
+                    maxDomain={100}
+                    height={180}
+                    summaryText={`Correctness ${currentQ.evaluation.rubric.correctness}, Relevance ${currentQ.evaluation.rubric.relevance}, Clarity ${currentQ.evaluation.rubric.clarity}, Completeness ${currentQ.evaluation.rubric.completeness}.`}
+                  />
+                </div>
                 <strong>Strengths:</strong>
-                <ul>{currentQ.evaluation.strengths.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                <ul>{currentQ.evaluation.strengths.map((s, i) => <li key={i}><FormattedContent text={s} compact /></li>)}</ul>
                 <strong>Improvements:</strong>
-                <ul>{currentQ.evaluation.improvements.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                <ul>{currentQ.evaluation.improvements.map((s, i) => <li key={i}><FormattedContent text={s} compact /></li>)}</ul>
                 <strong>Suggested Answer:</strong>
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: 0 }}>
-                  {currentQ.evaluation.suggested_answer}
-                </p>
+                <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginTop: '0.35rem' }}>
+                  <FormattedContent text={currentQ.evaluation.suggested_answer} />
+                </div>
               </div>
             )}
           </div>

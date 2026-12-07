@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AutocompleteInput from '../components/AutocompleteInput';
+import {
+  CategoryBarChart,
+  CHART_COLORS,
+  TrendLineChart,
+} from '../components/charts/AnalyticsCharts';
+import { SkeletonBlock } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
 import { TARGET_ROLES } from '../data/profileSuggestions';
 import { getInterviewHistory, startInterview } from '../services/api';
@@ -43,6 +49,58 @@ export default function InterviewTrainerPage() {
     }
   };
 
+  const scoredSessions = [...history]
+    .filter((s) => s.overall_score !== null && s.overall_score !== undefined)
+    .reverse();
+
+  const sessionHistoryData = scoredSessions.map((s, idx) => ({
+    label: `#${idx + 1} ${s.interview_type.toUpperCase()}`,
+    score: Number(s.overall_score),
+  }));
+
+  const categoryTotals = {};
+  scoredSessions.forEach((s) => {
+    const key = String(s.interview_type || 'other').toUpperCase();
+    if (!categoryTotals[key]) categoryTotals[key] = { sum: 0, count: 0 };
+    categoryTotals[key].sum += Number(s.overall_score);
+    categoryTotals[key].count += 1;
+  });
+  const categoryChartData = Object.entries(categoryTotals).map(([label, agg]) => ({
+    label,
+    value: Math.round(agg.sum / agg.count),
+    color: CHART_COLORS.indigo,
+  }));
+
+  const rubricSums = { correctness: 0, relevance: 0, clarity: 0, completeness: 0 };
+  let rubricCount = 0;
+  history.forEach((s) => {
+    (s.questions || []).forEach((q) => {
+      const rub = q?.evaluation?.rubric;
+      if (rub) {
+        rubricSums.correctness += Number(rub.correctness || 0);
+        rubricSums.relevance += Number(rub.relevance || 0);
+        rubricSums.clarity += Number(rub.clarity || 0);
+        rubricSums.completeness += Number(rub.completeness || 0);
+        rubricCount += 1;
+      }
+    });
+  });
+  const rubricAvgData =
+    rubricCount > 0
+      ? [
+          { label: 'Correctness', value: Math.round(rubricSums.correctness / rubricCount), color: CHART_COLORS.purple },
+          { label: 'Relevance', value: Math.round(rubricSums.relevance / rubricCount), color: CHART_COLORS.indigo },
+          { label: 'Clarity', value: Math.round(rubricSums.clarity / rubricCount), color: CHART_COLORS.emerald },
+          { label: 'Completeness', value: Math.round(rubricSums.completeness / rubricCount), color: CHART_COLORS.navy },
+        ]
+      : [];
+
+  const improvementDelta =
+    scoredSessions.length >= 2
+      ? Number(scoredSessions[scoredSessions.length - 1].overall_score) -
+        Number(scoredSessions[0].overall_score)
+      : null;
+
   return (
     <div>
       <PageHeader
@@ -51,10 +109,63 @@ export default function InterviewTrainerPage() {
       />
 
       {error && (
-        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+        <div role="alert" className="card alert-banner alert-error">
           {error}
         </div>
       )}
+
+      <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
+        <TrendLineChart
+          title="Interview Score History"
+          subtitle={
+            improvementDelta !== null
+              ? `Session-wise improvement: ${improvementDelta >= 0 ? `+${improvementDelta}` : improvementDelta} pts from first scored session`
+              : 'Chronological scores across completed mock interviews'
+          }
+          data={sessionHistoryData}
+          seriesLabel="Session Score"
+          xLabel="Session"
+          yLabel="Score"
+          emptyMessage="Complete a mock interview session to track score improvements."
+          summaryText={
+            sessionHistoryData.length > 0
+              ? `${sessionHistoryData.length} scored session(s); latest score ${sessionHistoryData[sessionHistoryData.length - 1].score}/100.`
+              : 'No scored interview sessions yet.'
+          }
+        />
+        <CategoryBarChart
+          title="Category-Wise Performance"
+          subtitle="Average score by interview category"
+          data={categoryChartData}
+          primaryLabel="Average Score"
+          maxDomain={100}
+          yLabel="Score"
+          emptyMessage="Score at least one session to compare categories."
+          summaryText={
+            categoryChartData.length > 0
+              ? categoryChartData.map((c) => `${c.label}: ${c.value}/100`).join(', ')
+              : 'No category averages available yet.'
+          }
+        />
+      </div>
+
+      <div style={{ marginBottom: '1.25rem' }}>
+        <CategoryBarChart
+          title="Strengths & Improvement Dimensions"
+          subtitle={`Average rubric scores across ${rubricCount} evaluated answer(s)`}
+          data={rubricAvgData}
+          layout="vertical"
+          primaryLabel="Average Score"
+          maxDomain={100}
+          height={220}
+          emptyMessage="Submit answers in a mock interview to see rubric strengths and weak areas."
+          summaryText={
+            rubricAvgData.length > 0
+              ? rubricAvgData.map((d) => `${d.label} ${d.value}/100`).join(', ')
+              : 'No evaluated answers yet.'
+          }
+        />
+      </div>
 
       <div className="grid-2">
         <div className="card">
@@ -109,7 +220,10 @@ export default function InterviewTrainerPage() {
         <div className="card">
           <h2 className="card-title">Past Interview Sessions ({history.length})</h2>
           {loading ? (
-            <p style={{ color: 'var(--text-muted)' }}>Loading sessions...</p>
+            <div role="status" aria-label="Loading sessions" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              <SkeletonBlock width="100%" height="50px" />
+              <SkeletonBlock width="100%" height="50px" />
+            </div>
           ) : history.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0 }}>
               No interview sessions yet.

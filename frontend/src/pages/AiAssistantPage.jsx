@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Send, Trash2 } from 'lucide-react';
+import FormattedContent from '../components/FormattedContent';
+import { SkeletonBlock } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
 import { chatWithAssistant, clearChatHistory, getChatHistory } from '../services/api';
 
@@ -9,6 +11,20 @@ const SUGGESTED_QUESTIONS = [
   'What SQL and backend fundamentals should I prepare?',
   'How should I split my weekly placement preparation time?',
 ];
+
+function deduplicateCitations(citations = []) {
+  const bySource = new Map();
+  for (const item of citations) {
+    if (!item?.source_name) continue;
+    const key = `${item.source_name}::${item.category || ''}`;
+    const prev = bySource.get(key);
+    const sim = Number(item.similarity || 0);
+    if (!prev || sim > Number(prev.similarity || 0)) {
+      bySource.set(key, { ...item, similarity: sim });
+    }
+  }
+  return Array.from(bySource.values()).sort((a, b) => b.similarity - a.similarity);
+}
 
 export default function AiAssistantPage() {
   const [messages, setMessages] = useState([]);
@@ -76,13 +92,13 @@ export default function AiAssistantPage() {
       />
 
       {info && (
-        <div role="status" style={{ padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', background: 'var(--info-bg)', color: 'var(--info)', marginBottom: '1rem' }}>
+        <div role="status" className="alert-banner alert-info">
           {info}
         </div>
       )}
 
       {error && (
-        <div role="alert" style={{ padding: '0.75rem 1rem', borderRadius: 'var(--radius-sm)', background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', marginBottom: '1rem' }}>
+        <div role="alert" className="alert-banner alert-error">
           {error}
         </div>
       )}
@@ -93,7 +109,7 @@ export default function AiAssistantPage() {
             key={q}
             type="button"
             className="btn btn-secondary"
-            style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
+            style={{ fontSize: '0.8rem', padding: '0.42rem 0.8rem' }}
             onClick={() => sendMessage(q)}
             disabled={sending}
           >
@@ -103,40 +119,61 @@ export default function AiAssistantPage() {
       </div>
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: '420px' }}>
-        <div style={{ flex: 1, padding: '1rem', background: 'var(--bg-light)', borderRadius: 'var(--radius-md)', marginBottom: '1rem', overflowY: 'auto', maxHeight: '460px' }}>
+        <div className="assistant-chat-box">
           {loading ? (
-            <p style={{ color: 'var(--text-muted)' }}>Loading conversation...</p>
+            <div role="status" aria-label="Loading conversation" aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <SkeletonBlock width="68%" height="48px" radius="12px" />
+              <SkeletonBlock width="82%" height="72px" radius="12px" />
+            </div>
           ) : messages.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0 }}>
               Ask any question about resumes, skill gaps, interviews, or career roadmaps.
             </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  style={{
-                    alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                    maxWidth: '85%',
-                    padding: '0.75rem 1rem',
-                    borderRadius: 'var(--radius-md)',
-                    background: m.role === 'user' ? 'var(--navy-900)' : '#ffffff',
-                    color: m.role === 'user' ? '#ffffff' : 'var(--text-primary)',
-                    border: m.role === 'user' ? 'none' : '1px solid var(--border-color)',
-                  }}
-                >
-                  <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.92rem' }}>{m.message}</div>
-                  {m.citations?.length > 0 && (
-                    <div style={{ marginTop: '0.55rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-                      {m.citations.map((c, i) => (
-                        <span key={i} className="badge badge-purple" style={{ fontSize: '0.72rem' }}>
-                          Source: {c.source_name} ({Math.round(c.similarity * 100)}%)
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+              {messages.map((m) => {
+                const uniqueCitations = m.role === 'assistant' ? deduplicateCitations(m.citations) : [];
+                return (
+                  <div
+                    key={m.id}
+                    className={`assistant-message ${m.role === 'user' ? 'assistant-message-user' : 'assistant-message-ai'}`}
+                  >
+                    {m.role === 'user' ? (
+                      <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.92rem' }}>{m.message}</div>
+                    ) : (
+                      <FormattedContent text={m.message} />
+                    )}
+                    {uniqueCitations.length > 0 && (
+                      <div className="assistant-citations">
+                        <span className="assistant-citations-label">
+                          Retrieved sources (chunk similarity, not answer confidence):
                         </span>
-                      ))}
-                    </div>
-                  )}
+                        <div className="assistant-citations-list">
+                          {uniqueCitations.map((c) => (
+                            <span
+                              key={`${c.source_name}-${c.category}`}
+                              className="badge badge-purple"
+                              style={{ fontSize: '0.72rem' }}
+                            >
+                              {c.source_name} · {Math.round(c.similarity * 100)}% retrieval similarity
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {sending && (
+                <div className="typing-indicator" role="status" aria-live="polite">
+                  <div className="typing-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                  <span>VidyaMitra AI is thinking...</span>
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>
@@ -146,7 +183,7 @@ export default function AiAssistantPage() {
             e.preventDefault();
             sendMessage(question);
           }}
-          style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}
+          className="assistant-form"
         >
           <input
             type="text"

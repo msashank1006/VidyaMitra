@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import AutocompleteInput from '../components/AutocompleteInput';
+import {
+  CategoryBarChart,
+  CHART_COLORS,
+  DistributionDonutChart,
+  ScoreGaugeChart,
+} from '../components/charts/AnalyticsCharts';
+import FormattedContent from '../components/FormattedContent';
+import { CardGridSkeleton } from '../components/LoadingSkeleton';
 import PageHeader from '../components/PageHeader';
 import { TARGET_ROLES } from '../data/profileSuggestions';
 import { analyzeSkillGap, listSkillGaps } from '../services/api';
@@ -49,6 +57,40 @@ export default function SkillGapAnalyzerPage() {
 
   const r = selected?.report;
 
+  const matchedNormalized = new Set((r?.matched_skills || []).map((s) => s.trim().toLowerCase()));
+  const reqTech = r?.required_technical_skills || [];
+  const reqSoft = r?.required_soft_skills || [];
+  const matchedTechCount = reqTech.filter((s) => matchedNormalized.has(s.trim().toLowerCase())).length;
+  const matchedSoftCount = reqSoft.filter((s) => matchedNormalized.has(s.trim().toLowerCase())).length;
+
+  const currentVsRequiredData = r
+    ? [
+        { label: 'Technical Skills', current: matchedTechCount, required: reqTech.length },
+        { label: 'Soft Skills', current: matchedSoftCount, required: reqSoft.length },
+      ]
+    : [];
+
+  const skillDonutData = r
+    ? [
+        { label: 'Matched', value: r.matched_skills?.length || 0, color: CHART_COLORS.emerald },
+        { label: 'Not Demonstrated', value: r.missing_skills?.length || 0, color: CHART_COLORS.rose },
+        { label: 'Needs Evidence', value: r.uncertain_skills?.length || 0, color: CHART_COLORS.amber },
+      ]
+    : [];
+
+  const priorityCounts = { high: 0, medium: 0, low: 0 };
+  (r?.priority_gaps || []).forEach((g) => {
+    const p = String(g.priority || '').toLowerCase();
+    if (p in priorityCounts) priorityCounts[p] += 1;
+  });
+  const priorityData = r?.priority_gaps?.length
+    ? [
+        { label: 'High Priority', value: priorityCounts.high, color: CHART_COLORS.rose },
+        { label: 'Medium Priority', value: priorityCounts.medium, color: CHART_COLORS.amber },
+        { label: 'Low Priority', value: priorityCounts.low, color: CHART_COLORS.purple },
+      ]
+    : [];
+
   return (
     <div>
       <PageHeader
@@ -57,7 +99,7 @@ export default function SkillGapAnalyzerPage() {
       />
 
       {error && (
-        <div role="alert" className="card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', marginBottom: '1rem' }}>
+        <div role="alert" className="card alert-banner alert-error">
           {error}
         </div>
       )}
@@ -80,7 +122,7 @@ export default function SkillGapAnalyzerPage() {
       </form>
 
       {loading ? (
-        <div className="card">Loading saved skill gap analyses...</div>
+        <CardGridSkeleton count={2} height="190px" />
       ) : !selected || !r ? (
         <div className="card">
           <h2 className="card-title">No Skill Gap Reports Yet</h2>
@@ -121,20 +163,58 @@ export default function SkillGapAnalyzerPage() {
             </div>
           </div>
 
+          <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
+            <ScoreGaugeChart
+              title="Skill Match Percentage"
+              subtitle={`Target role: ${selected.target_role}`}
+              score={selected.match_percentage}
+              summaryText={`Skill match for ${selected.target_role} is ${selected.match_percentage}%.`}
+            />
+            <DistributionDonutChart
+              title="Existing vs Missing Skills"
+              subtitle="Presence breakdown from your verified profile and resume"
+              data={skillDonutData}
+              summaryText={`${r.matched_skills.length} matched, ${r.missing_skills.length} not demonstrated, and ${r.uncertain_skills.length} uncertain skills.`}
+            />
+          </div>
+
+          <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
+            <CategoryBarChart
+              title="Current vs Required Skills (Count)"
+              subtitle="Counts based on verified skill presence only (no inferred proficiency %)"
+              data={currentVsRequiredData}
+              dataKey="current"
+              secondaryKey="required"
+              primaryLabel="Verified Present"
+              secondaryLabel="Role Requirement Count"
+              yLabel="Skills"
+              summaryText={`Verified ${matchedTechCount}/${reqTech.length} technical skills and ${matchedSoftCount}/${reqSoft.length} soft skills listed for ${selected.target_role}.`}
+            />
+            <CategoryBarChart
+              title="Priority-Based Skill Gaps"
+              subtitle="Count of identified gaps grouped by urgency"
+              data={priorityData}
+              primaryLabel="Gaps"
+              yLabel="Count"
+              emptyMessage="No priority skill gaps identified for this role."
+              summaryText={`Priority gaps: ${priorityCounts.high} high, ${priorityCounts.medium} medium, ${priorityCounts.low} low.`}
+            />
+          </div>
+
           <div className="grid-3" style={{ marginBottom: '1.25rem' }}>
-            <div className="card">
+            <div className="card card-pastel-mint">
               <h2 className="card-title">Matched Skills ({r.matched_skills.length})</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.matched_skills.map((s, i) => <li key={i}>{s}</li>)}
               </ul>
             </div>
-            <div className="card">
+            <div className="card card-pastel-peach">
               <h2 className="card-title">Not Demonstrated ({r.missing_skills.length})</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.missing_skills.map((s, i) => <li key={i}>{s}</li>)}
               </ul>
             </div>
-            <div className="card">
+            <div className="card card-pastel-lavender">
               <h2 className="card-title">Uncertain / Needs Evidence</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.uncertain_skills.map((s, i) => <li key={i}>{s}</li>)}
@@ -148,16 +228,20 @@ export default function SkillGapAnalyzerPage() {
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
                 {r.priority_gaps.map((p, i) => (
                   <li key={`p-${i}`}>
-                    <strong>{p.skill}</strong> ({p.priority}): {p.reason}
+                    <strong>{p.skill}</strong> ({p.priority}): <FormattedContent text={p.reason} compact />
                   </li>
                 ))}
-                {r.learning_recommendations.map((rec, i) => <li key={`r-${i}`}>{rec}</li>)}
+                {r.learning_recommendations.map((rec, i) => (
+                  <li key={`r-${i}`}><FormattedContent text={rec} compact /></li>
+                ))}
               </ul>
             </div>
             <div className="card">
               <h2 className="card-title">Suggested Projects</h2>
               <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-                {r.suggested_projects.map((proj, i) => <li key={i}>{proj}</li>)}
+                {r.suggested_projects.map((proj, i) => (
+                  <li key={i}><FormattedContent text={proj} compact /></li>
+                ))}
               </ul>
             </div>
           </div>

@@ -1,6 +1,15 @@
-export default function StatCard({ label, value, helper, icon: Icon }) {
+const TONE_CLASS = {
+  ice: 'card-pastel-ice',
+  lavender: 'card-pastel-lavender',
+  mint: 'card-pastel-mint',
+  peach: 'card-pastel-peach',
+};
+
+export default function StatCard({ label, value, helper, icon: Icon, tone = 'ice' }) {
+  const toneClass = TONE_CLASS[tone] || 'card-pastel-ice';
+
   return (
-    <div className="card stat-card">
+    <div className={`card stat-card ${toneClass}`}>
       <div>
         <div className="stat-label">{label}</div>
         <div className="stat-value">{value}</div>

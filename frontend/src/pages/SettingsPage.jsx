@@ -19,7 +19,7 @@ export default function SettingsPage() {
       />
 
       <div className="grid-2">
-        <div className="card">
+        <div className="card card-pastel-lavender">
           <h2 className="card-title">Account Security</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             Signed in as <strong>{user?.email}</strong> ({user?.mobile_masked}).
@@ -33,7 +33,7 @@ export default function SettingsPage() {
           </button>
         </div>
 
-        <div className="card">
+        <div className="card card-pastel-ice">
           <h2 className="card-title">Session</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             Sign out of your current VidyaMitra session and revoke your refresh token.

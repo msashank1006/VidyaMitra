@@ -93,22 +93,7 @@ export default function AutocompleteInput({
         <ul
           id={listboxId}
           role="listbox"
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            left: 0,
-            right: 0,
-            zIndex: 30,
-            margin: 0,
-            padding: '0.25rem',
-            listStyle: 'none',
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-color)',
-            borderRadius: 'var(--radius-sm)',
-            boxShadow: 'var(--shadow-md)',
-            maxHeight: '220px',
-            overflowY: 'auto',
-          }}
+          className="autocomplete-dropdown"
         >
           {matches.map((item, idx) => {
             const isActive = idx === activeIndex;
