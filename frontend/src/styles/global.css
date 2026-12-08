@@ -1979,30 +1979,6 @@ textarea {
   border-color: #6EE7B7;
 }
 
-/* Status Indicator Pills */
-.status-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.24rem 0.65rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.status-indicator-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.status-indicator--success { background: var(--soft-mint); color: #065F46; }
-.status-indicator--warning { background: var(--soft-amber); color: #92400E; }
-.status-indicator--danger { background: var(--soft-rose); color: #9F1239; }
-.status-indicator--info { background: var(--sky-blue); color: #1E40AF; }
-.status-indicator--purple { background: var(--soft-lavender); color: var(--royal-indigo); }
-
 /* Sidebar 3-State Desktop + Mobile Drawer */
 .sidebar-toggle-btn {
   display: inline-flex;

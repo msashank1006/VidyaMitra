@@ -13,11 +13,10 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import Settings, get_settings  # noqa: E402
 from app.database.auth_repository import (  # noqa: E402
     OTPVerificationError,
-    check_and_increment_rate_limit,
     create_otp_challenge,
     verify_and_consume_otp,
 )
-from app.database.connection import db_connection, db_transaction  # noqa: E402
+from app.database.connection import db_connection  # noqa: E402
 from app.database.repository import get_user_by_email, update_user_account_status  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.security import (  # noqa: E402
@@ -1095,5 +1094,42 @@ def test_cors_origin_normalization_and_proxy_ip_extraction(monkeypatch):
             headers=Headers({"x-forwarded-for": "203.0.113.42, 74.220.52.10"}),
         )
         assert get_client_ip(fake_req, proxy_settings) == "203.0.113.42"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_production_cors_disables_local_dev_regex_and_allows_dev_csrf_port(tmp_path, monkeypatch):
+    from app.config import Settings
+
+    prod_cfg = Settings(
+        APP_ENV="production",
+        FRONTEND_URL="https://vidya-mitra-kappa.vercel.app",
+        BACKEND_CORS_ORIGINS="https://vidya-mitra-kappa.vercel.app",
+    )
+    assert prod_cfg.local_dev_origin_regex is None
+    assert prod_cfg.is_origin_allowed("https://vidya-mitra-kappa.vercel.app") is True
+    assert prod_cfg.is_origin_allowed("http://localhost:5174") is False
+    assert prod_cfg.is_origin_allowed("http://127.0.0.1:5173") is False
+
+    dev_cfg = Settings(APP_ENV="development")
+    assert dev_cfg.is_origin_allowed("http://localhost:5174") is True
+    assert dev_cfg.is_origin_allowed("http://127.0.0.1:5174") is True
+    assert dev_cfg.is_origin_allowed("https://evil.example.com") is False
+
+    db_file = tmp_path / "test_dev_5174_csrf.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    get_settings.cache_clear()
+    try:
+        with TestClient(app) as client:
+            csrf_resp = client.get("/api/auth/csrf", headers={"Origin": "http://localhost:5174"})
+            assert csrf_resp.status_code == 200
+            csrf_tok = csrf_resp.json()["csrf_token"]
+            logout_resp = client.post(
+                "/api/auth/logout",
+                headers={"Origin": "http://localhost:5174", "X-CSRF-Token": csrf_tok},
+            )
+            assert logout_resp.status_code == 200
+            assert logout_resp.headers.get("access-control-allow-origin") == "http://localhost:5174"
+            assert logout_resp.headers.get("access-control-allow-credentials") == "true"
     finally:
         get_settings.cache_clear()

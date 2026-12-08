@@ -3,7 +3,7 @@ import secrets
 import sqlite3
 from typing import Any, Dict, Optional, Tuple
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, execute_batch
 from app.services.security import (
     compute_otp_digest,
     generate_opaque_token,
@@ -796,6 +796,45 @@ def rotate_auth_session(
             ),
         )
         return int(session["user_id"]), new_session_id, new_raw_refresh
+
+
+def get_active_session_user(
+    session_id: str,
+    user_id: int,
+    now: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch user and session status in a single DB query; returns None if session is inactive."""
+    current = _utc_now(now)
+    with db_connection(db_path) as conn:
+        (cursor,) = execute_batch(
+            conn,
+            (
+                (
+                    """
+                    SELECT u.*, s.expires_at AS _session_expires_at, s.revoked_at AS _session_revoked_at
+                    FROM auth_sessions s
+                    JOIN users u ON u.id = s.user_id
+                    WHERE s.session_id = ? AND s.user_id = ?;
+                    """,
+                    (session_id, user_id),
+                ),
+            ),
+            auto_close=True,
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        if row["_session_revoked_at"] is not None:
+            return None
+        if row["account_status"] != "active" or row["is_mobile_verified"] != 1:
+            return None
+        if current >= datetime.fromisoformat(row["_session_expires_at"]):
+            return None
+        user = dict(row)
+        user.pop("_session_expires_at", None)
+        user.pop("_session_revoked_at", None)
+        return user
 
 
 def is_session_active(

@@ -338,8 +338,11 @@ export default function StudentProfilePage() {
       )}
 
       {error && (
-        <div role="alert" className="alert-banner alert-error">
-          {error}
+        <div role="alert" className="alert-banner alert-error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary" onClick={loadProfile} style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}>
+            Reload Profile
+          </button>
         </div>
       )}
 

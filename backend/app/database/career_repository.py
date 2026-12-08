@@ -1,7 +1,7 @@
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, execute_batch
 from app.database.repository import utc_now_iso, validate_json_text
 
 
@@ -56,50 +56,72 @@ def save_career_plan_with_tasks(
     return get_career_plan_detail(plan_id, user_id, db_path=db_path)
 
 
+def _assemble_career_plan(row: Any, task_rows: Sequence[Any]) -> Dict[str, Any]:
+    tasks = [
+        {
+            "id": t["id"],
+            "plan_id": t["plan_id"],
+            "title": t["title"],
+            "description": t["description"],
+            "milestone_type": t["milestone_type"],
+            "milestone_order": t["milestone_order"],
+            "is_completed": bool(t["is_completed"]),
+            "completed_at": t["completed_at"],
+            "created_at": t["created_at"],
+        }
+        for t in task_rows
+    ]
+    completed = sum(1 for t in tasks if t["is_completed"])
+    pct = int(round((completed / len(tasks)) * 100)) if tasks else 0
+    data = dict(row)
+    data["roadmap"] = json.loads(data.pop("roadmap_json"))
+    data["tasks"] = tasks
+    data["completion_percentage"] = pct
+    return data
+
+
 def get_career_plan_detail(
     plan_id: int, user_id: int, db_path: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     with db_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM career_plans WHERE id = ? AND user_id = ?;",
-            (plan_id, user_id),
-        ).fetchone()
+        c_plan, c_tasks = execute_batch(
+            conn,
+            (
+                ("SELECT * FROM career_plans WHERE id = ? AND user_id = ?;", (plan_id, user_id)),
+                (
+                    "SELECT * FROM learning_tasks WHERE plan_id = ? AND user_id = ? ORDER BY milestone_order ASC;",
+                    (plan_id, user_id),
+                ),
+            ),
+            auto_close=True,
+        )
+        row = c_plan.fetchone()
         if row is None:
             return None
-        t_rows = conn.execute(
-            "SELECT * FROM learning_tasks WHERE plan_id = ? AND user_id = ? ORDER BY milestone_order ASC;",
-            (plan_id, user_id),
-        ).fetchall()
-        tasks = [
-            {
-                "id": t["id"],
-                "plan_id": t["plan_id"],
-                "title": t["title"],
-                "description": t["description"],
-                "milestone_type": t["milestone_type"],
-                "milestone_order": t["milestone_order"],
-                "is_completed": bool(t["is_completed"]),
-                "completed_at": t["completed_at"],
-                "created_at": t["created_at"],
-            }
-            for t in t_rows
-        ]
-        completed = sum(1 for t in tasks if t["is_completed"])
-        pct = int(round((completed / len(tasks)) * 100)) if tasks else 0
-        data = dict(row)
-        data["roadmap"] = json.loads(data.pop("roadmap_json"))
-        data["tasks"] = tasks
-        data["completion_percentage"] = pct
-        return data
+        return _assemble_career_plan(row, c_tasks.fetchall())
 
 
 def list_career_plans_for_user(user_id: int, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
     with db_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT id FROM career_plans WHERE user_id = ? ORDER BY id DESC;",
-            (user_id,),
-        ).fetchall()
-        return [get_career_plan_detail(int(r["id"]), user_id, db_path=db_path) for r in rows]
+        c_plans, c_tasks = execute_batch(
+            conn,
+            (
+                ("SELECT * FROM career_plans WHERE user_id = ? ORDER BY id DESC;", (user_id,)),
+                (
+                    "SELECT * FROM learning_tasks WHERE user_id = ? ORDER BY plan_id DESC, milestone_order ASC;",
+                    (user_id,),
+                ),
+            ),
+            auto_close=True,
+        )
+        plan_rows = c_plans.fetchall()
+        tasks_by_plan: Dict[int, List[Any]] = {}
+        for t in c_tasks.fetchall():
+            tasks_by_plan.setdefault(int(t["plan_id"]), []).append(t)
+        return [
+            _assemble_career_plan(p, tasks_by_plan.get(int(p["id"]), []))
+            for p in plan_rows
+        ]
 
 
 def update_learning_task_completion(

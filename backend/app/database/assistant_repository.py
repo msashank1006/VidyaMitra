@@ -1,7 +1,7 @@
 import json
 from typing import Any, Dict, List, Optional
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, execute_batch
 from app.database.repository import utc_now_iso, validate_json_text
 
 
@@ -40,16 +40,22 @@ def get_chat_history_for_user(
 ) -> List[Dict[str, Any]]:
     """Return ordered chat history for user_id."""
     with db_connection(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT * FROM (
-                SELECT * FROM chat_history WHERE user_id = ? ORDER BY id DESC LIMIT ?
-            ) sub ORDER BY id ASC;
-            """,
-            (user_id, limit),
-        ).fetchall()
+        (cursor,) = execute_batch(
+            conn,
+            (
+                (
+                    """
+                    SELECT * FROM (
+                        SELECT * FROM chat_history WHERE user_id = ? ORDER BY id DESC LIMIT ?
+                    ) sub ORDER BY id ASC;
+                    """,
+                    (user_id, limit),
+                ),
+            ),
+            auto_close=True,
+        )
         results = []
-        for r in rows:
+        for r in cursor.fetchall():
             item = dict(r)
             item["citations"] = json.loads(item.pop("citations_json"))
             results.append(item)

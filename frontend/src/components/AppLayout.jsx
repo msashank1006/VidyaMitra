@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar';
 import Sidebar from './Sidebar';
 import Footer from './Footer';
+import ApiStatusBanner from './ApiStatusBanner';
 import { AuroraWaveBackdrop } from './MidnightAuroraAssets';
 
 const SIDEBAR_STORAGE_KEY = 'vidyamitra_sidebar_mode';
@@ -86,6 +87,7 @@ export default function AppLayout() {
         />
         <div className="app-main">
           <main className="app-content">
+            <ApiStatusBanner />
             <div key={location.pathname} className="page-transition-wrap">
               <Outlet />
             </div>

@@ -58,7 +58,7 @@ export default function InterviewReportPage() {
     try {
       const hist = await getInterviewHistory();
       setHistory(hist || []);
-      const targetSession = session || (hist || []).find((s) => s.interview_mode !== 'text') || hist?.[0];
+      const targetSession = (hist || []).find((s) => s.interview_mode !== 'text') || hist?.[0];
       if (targetSession) {
         setSession(targetSession);
         const rep = targetSession.final_report || (await getInterviewReport(targetSession.id));
@@ -69,15 +69,15 @@ export default function InterviewReportPage() {
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, []);
 
   useEffect(() => {
-    if (!report) {
+    if (!location.state?.session?.final_report) {
       loadData();
     } else {
       getInterviewHistory().then((h) => setHistory(h || [])).catch(() => {});
     }
-  }, [loadData, report]);
+  }, [loadData, location.state?.session?.final_report]);
 
   const handleReassess = async (e) => {
     e.preventDefault();
@@ -125,7 +125,16 @@ export default function InterviewReportPage() {
           illustration="report"
           action={<Link to="/interview-trainer" className="btn btn-primary">Go to Interview Trainer</Link>}
         />
-        <div className="card card-pastel-lavender">No completed interview report selected yet.</div>
+        {error ? (
+          <div role="alert" className="card alert-banner alert-error">
+            <p style={{ marginTop: 0 }}>{error}</p>
+            <button type="button" className="btn btn-primary" onClick={loadData}>
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : (
+          <div className="card card-pastel-lavender">No completed interview report selected yet.</div>
+        )}
       </div>
     );
   }

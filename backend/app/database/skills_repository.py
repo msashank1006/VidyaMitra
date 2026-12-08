@@ -1,7 +1,7 @@
 import json
 from typing import Any, Dict, List, Optional
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, execute_batch
 from app.database.repository import utc_now_iso, validate_json_text
 
 
@@ -10,25 +10,32 @@ def get_candidate_verified_skills(
 ) -> List[str]:
     """Collect normalized unique skills from the user's profile and resume analysis."""
     seen = {}
+    if resume_id is not None:
+        analysis_query = (
+            "SELECT report_json FROM resume_analyses WHERE resume_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1;",
+            (resume_id, user_id),
+        )
+    else:
+        analysis_query = (
+            "SELECT report_json FROM resume_analyses WHERE user_id = ? ORDER BY id DESC LIMIT 1;",
+            (user_id,),
+        )
+
     with db_connection(db_path) as conn:
-        for row in conn.execute(
-            "SELECT skill_name FROM skills WHERE user_id = ?;", (user_id,)
-        ).fetchall():
+        c_skills, c_analysis = execute_batch(
+            conn,
+            (
+                ("SELECT skill_name FROM skills WHERE user_id = ?;", (user_id,)),
+                analysis_query,
+            ),
+            auto_close=True,
+        )
+        for row in c_skills.fetchall():
             key = row["skill_name"].strip().lower()
             if key and key not in seen:
                 seen[key] = row["skill_name"].strip()
 
-        if resume_id is not None:
-            analysis = conn.execute(
-                "SELECT report_json FROM resume_analyses WHERE resume_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1;",
-                (resume_id, user_id),
-            ).fetchone()
-        else:
-            analysis = conn.execute(
-                "SELECT report_json FROM resume_analyses WHERE user_id = ? ORDER BY id DESC LIMIT 1;",
-                (user_id,),
-            ).fetchone()
-
+        analysis = c_analysis.fetchone()
         if analysis:
             try:
                 parsed = json.loads(analysis["report_json"])
@@ -84,11 +91,12 @@ def save_skill_gap_record(
 def list_skill_gaps_for_user(user_id: int, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """List saved skill gap analyses for user_id (newest first)."""
     with db_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM skill_gaps WHERE user_id = ? ORDER BY id DESC;",
-            (user_id,),
-        ).fetchall()
-        return [_row_to_gap_record(dict(r)) for r in rows]
+        (cursor,) = execute_batch(
+            conn,
+            (("SELECT * FROM skill_gaps WHERE user_id = ? ORDER BY id DESC;", (user_id,)),),
+            auto_close=True,
+        )
+        return [_row_to_gap_record(dict(r)) for r in cursor.fetchall()]
 
 
 def _row_to_gap_record(row: Dict[str, Any]) -> Dict[str, Any]:

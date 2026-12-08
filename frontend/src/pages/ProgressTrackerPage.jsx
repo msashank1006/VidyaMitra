@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Clock, Target } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Award, CheckCircle2, Clock, RefreshCw, Target } from 'lucide-react';
 import AuroraPageHeader from '../components/AuroraPageHeader';
 import {
   CategoryBarChart,
@@ -31,12 +31,22 @@ export default function ProgressTrackerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    getProgress()
-      .then((data) => setProgress(data))
-      .catch((err) => setError(err.message || 'Unable to load progress metrics.'))
-      .finally(() => setLoading(false));
+  const loadProgress = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await getProgress();
+      setProgress(data);
+    } catch (err) {
+      setError(err.message || 'Unable to load progress metrics.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadProgress();
+  }, [loadProgress]);
 
   if (loading) {
     return (
@@ -52,7 +62,11 @@ export default function ProgressTrackerPage() {
       <div>
         <AuroraPageHeader title="Progress Tracker" subtitle="Unable to load progress data." badge="Growth Analytics" theme="emerald" illustration="progress" />
         <div role="alert" className="card alert-banner alert-error">
-          {error || 'No progress data available.'}
+          <p style={{ marginTop: 0 }}>{error || 'No progress data available.'}</p>
+          <button type="button" className="btn btn-primary" onClick={loadProgress}>
+            <RefreshCw size={16} />
+            <span>Retry</span>
+          </button>
         </div>
       </div>
     );

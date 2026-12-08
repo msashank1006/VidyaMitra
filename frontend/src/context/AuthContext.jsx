@@ -1,20 +1,43 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { ensureCsrfToken, fetchCurrentUser, loginUser, logoutUser } from '../services/api';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  clearApiCache,
+  ensureCsrfToken,
+  fetchCurrentUser,
+  loginUser,
+  logoutUser,
+  setApiCacheScope,
+  subscribeApiStatus,
+} from '../services/api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sessionNotice, setSessionNotice] = useState('');
+  const pendingRestoreRef = useRef(false);
+  const loginInFlightRef = useRef(null);
 
   const restoreSession = useCallback(async () => {
     setLoading(true);
     try {
       await ensureCsrfToken().catch(() => null);
       const current = await fetchCurrentUser();
+      pendingRestoreRef.current = false;
+      setSessionNotice('');
+      setApiCacheScope(current?.id ?? '');
       setUser(current);
-    } catch {
-      setUser(null);
+    } catch (err) {
+      if (err?.isTransient) {
+        // Preserve any already-authenticated user during transient 502/503/504/network issues
+        pendingRestoreRef.current = true;
+        setSessionNotice(err.message || 'Server is starting. Please wait a moment.');
+      } else {
+        pendingRestoreRef.current = false;
+        setSessionNotice('');
+        setApiCacheScope('');
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -22,15 +45,47 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     restoreSession();
+    return () => {
+      setApiCacheScope('');
+      clearApiCache();
+    };
+  }, [restoreSession]);
+
+  useEffect(() => {
+    return subscribeApiStatus((statusSnapshot) => {
+      if (statusSnapshot?.state === 'connected' && pendingRestoreRef.current) {
+        pendingRestoreRef.current = false;
+        restoreSession();
+      }
+    });
   }, [restoreSession]);
 
   const login = useCallback(async ({ email, password }) => {
-    const data = await loginUser({ email, password });
-    setUser(data.user);
-    return data;
+    if (loginInFlightRef.current) {
+      return loginInFlightRef.current;
+    }
+    const request = (async () => {
+      clearApiCache();
+      const data = await loginUser({ email, password });
+      pendingRestoreRef.current = false;
+      setSessionNotice('');
+      setApiCacheScope(data?.user?.id ?? '');
+      setUser(data.user);
+      return data;
+    })();
+    loginInFlightRef.current = request;
+    try {
+      return await request;
+    } finally {
+      loginInFlightRef.current = null;
+    }
   }, []);
 
   const logout = useCallback(async () => {
+    pendingRestoreRef.current = false;
+    setSessionNotice('');
+    setApiCacheScope('');
+    clearApiCache();
     try {
       await logoutUser();
     } finally {
@@ -47,6 +102,7 @@ export function AuthProvider({ children }) {
       value={{
         user,
         loading,
+        sessionNotice,
         isAuthenticated: Boolean(user),
         login,
         logout,

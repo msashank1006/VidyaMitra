@@ -1,6 +1,7 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar';
 import Footer from './Footer';
+import ApiStatusBanner from './ApiStatusBanner';
 import { AuroraWaveBackdrop } from './MidnightAuroraAssets';
 
 export default function PublicLayout() {
@@ -13,6 +14,7 @@ export default function PublicLayout() {
       </div>
       <Navbar showMenuButton={false} />
       <main className="public-main">
+        <ApiStatusBanner />
         <div key={location.pathname} className="page-transition-wrap">
           <Outlet />
         </div>

@@ -8,13 +8,13 @@ AI-Powered Resume Evaluator, Trainer & Career Planner built with **React**, **Fa
 
 ```mermaid
 flowchart LR
-    UI["React + Vite Frontend (Vercel)"] -->|"HttpOnly Cookies + CSRF"| API["FastAPI REST API (Render)"]
-    API -->|"sqlite3 + Parameterized SQL"| DB["SQLite (vidyamitra.db)"]
+    UI["React + Vite Frontend (Vercel)"] -->|"/api/* Same-Origin Proxy + CSRF"| API["FastAPI REST API (Render)"]
+    API -->|"sqlite3 / Turso libSQL (Hrana v2)"| DB["SQLite (Local) / Turso (Production)"]
     API -->|"PDF/DOCX Extraction"| DOC["pypdf + python-docx"]
-    API -->|"All-MiniLM-L6-v2"| EMB["Hugging Face Embeddings"]
-    EMB -->|"Persistent Vectors"| VEC["ChromaDB (vector_storage/chroma_db)"]
+    API -->|"Local MiniLM / HF Inference / Hash Fallback"| EMB["Embeddings Pipeline"]
+    EMB -->|"ChromaDB (Local) / Lightweight KB (512 MB)"| VEC["Knowledge Retrieval"]
     API -->|"Structured JSON & Chat"| LLM["GroqCloud LLM"]
-    API -->|"OTP Interface"| SMS["test_local (Dev) / MSG91 OTP Widget (Live Verified)"]
+    API -->|"OTP Interface"| SMS["test_local (Dev) / MSG91 OTP Widget (Live)"]
 ```
 
 ## End-to-End Student Workflow
@@ -56,13 +56,15 @@ erDiagram
 
 ```text
 VidyaMitra/
-├── frontend/                  # React + Vite + Recharts + Vitest UI (Complete Midnight Aurora UI, 3-state sidebar, vercel.json)
+├── frontend/                  # React + Vite + Recharts + Vitest UI (Complete Midnight Aurora UI, 3-state sidebar, vercel.json /api/* proxy)
 │   ├── src/components/        # Layout, AuroraPageHeader, AuroraModal, CodeEditor (CM6), ProfileAvatar, AccountDropdown, MidnightAuroraAssets, LoadingSkeleton, FormattedContent, charts/AnalyticsCharts
-├── backend/                   # FastAPI REST API, sqlite3 database, AI & RAG services
-├── knowledge_base/            # Curated career documents for ChromaDB ingestion
+├── backend/                   # FastAPI REST API, sqlite3 + Turso Hrana v2 adapter, AI & RAG services
+│   ├── requirements.txt       # Full local dev dependencies (including ChromaDB & sentence-transformers)
+│   └── requirements-render.txt # Lean 512 MB RAM production dependencies for Render Free
+├── knowledge_base/            # Curated career documents for ChromaDB / lightweight retrieval
 ├── vector_storage/            # Local ChromaDB persistent storage (gitignored)
 ├── tests/                     # Pytest suite (isolated temp DBs & mocked external APIs)
-├── render.yaml                # Render deployment blueprint (persistent disk + single instance)
+├── render.yaml                # Render Free blueprint (requirements-render.txt, /tmp ephemeral paths, MSG91 Widget)
 ├── PROJECT_PROGRESS.md        # Milestone & test checkpoint tracker
 ├── .gitignore
 └── README.md
@@ -139,10 +141,11 @@ npm run build
   - **Active Widget Mode (`SMS_PROVIDER=msg91_widget`):** Uses MSG91's official Web SDK (`https://verify.msg91.com/otp-provider.js` via `frontend/src/services/msg91Widget.js`, `captchaRenderId` visible CAPTCHA, SMS-only retry channel `'11'`, and confirmed-dispatch cooldown tracking via `/api/auth/otp-dispatched` & `/api/auth/otp-dispatch-failed`) paired with mandatory server-side JWT token verification (`POST https://control.msg91.com/api/v5/widget/verifyAccessToken`), mobile-number matching, and SQLite replay protection (`consumed_widget_tokens`, schema v5). Configure `SMS_PROVIDER=msg91_widget`, `DEV_SMS_OUTBOX_ENABLED=False`, `MSG91_WIDGET_ID`, `MSG91_WIDGET_TOKEN_AUTH`, and private `MSG91_AUTH_KEY` in `backend/.env` (never expose `MSG91_AUTH_KEY` in frontend code or `.env` files).
   - **DLT SendOTP API (`SMS_PROVIDER=msg91`):** Implemented in `Msg91SMSProvider` (`backend/app/services/sms_service.py`) for accounts with an approved DLT template (`MSG91_TEMPLATE_ID`).
   - **Local Dev & Tests (`SMS_PROVIDER=test_local`):** Preserved for development and automated tests (`test_local` is rejected in `APP_ENV=production`).
-  - **Remaining Production Considerations:** Update MSG91 AuthKey IP whitelists for the production backend outbound IPs (Render), add the production frontend origin (Vercel/custom domain) to MSG91 CAPTCHA/widget allowed domains, and ensure MSG91 SMS credits remain funded.
-- **Render + Vercel Persistence & Cookies:**
-  - Render free filesystems are ephemeral; mount a persistent disk at `/var/data` (`render.yaml`) with `numInstances: 1` for SQLite, uploads, and ChromaDB.
-  - Because `.vercel.app` and `.onrender.com` are cross-site, use a same-site custom domain (e.g., `app.yourdomain.com` + `api.yourdomain.com`) or reverse proxy so `SameSite=Lax` `HttpOnly` cookies work cleanly.
+  - **Remaining Production Considerations:** Configure MSG91 AuthKey IP Security appropriately for Render Free dynamic egress (`74.220.52.0/24`, `74.220.60.0/24` — use a scoped Widget AuthKey without static IP blocking on Free tier or add a static egress NAT/proxy), add the production frontend domain (`vidya-mitra-kappa.vercel.app`) in MSG91 Widget & hCaptcha allowed domains, and ensure MSG91 SMS credits remain funded.
+- **Render Free + Vercel Persistence & Cookies:**
+  - `backend/requirements-render.txt` omits heavy PyTorch/Chroma binaries to stay within Render Free's 512 MB RAM ceiling (`RAG_BACKEND=auto` + `EMBEDDING_PROVIDER=auto` fall back cleanly to lightweight retrieval and HF Inference/hashed embeddings).
+  - Because Render Free filesystems are ephemeral, configure `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on Render so `TursoHttpConnection` persists all schema `v8` tables over Turso Hrana v2 (`/v2/pipeline`) instead of container-local SQLite.
+  - [frontend/vercel.json](frontend/vercel.json) rewrites `/api/(.*)` to Render so Vercel serves frontend and `/api/*` requests same-origin with first-party `SameSite=Lax` `HttpOnly` cookies and seamless CSRF token delivery.
 
 ## Known Upstream Warnings
 

@@ -3,8 +3,7 @@ from typing import Any, Dict
 from fastapi import Depends, HTTPException, Request, status
 
 from app.config import Settings, get_settings
-from app.database.auth_repository import is_session_active
-from app.database.repository import get_user_by_id
+from app.database.auth_repository import get_active_session_user
 from app.services.security import TokenValidationError, decode_access_token
 
 ACCESS_COOKIE_NAME = "vidyamitra_access"
@@ -23,7 +22,7 @@ def require_knowledge_admin(
 ) -> None:
     """Restrict knowledge base indexing to a trusted local administrative workflow."""
     origin = _normalize_origin(request.headers.get("Origin"))
-    if origin and origin not in settings.cors_origins_list:
+    if origin and not settings.is_origin_allowed(origin):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Untrusted request origin.",
@@ -77,7 +76,7 @@ def require_csrf(
 ) -> None:
     """Enforce Origin check and double-submit CSRF token validation on state changes."""
     origin = _normalize_origin(request.headers.get("Origin"))
-    if origin and origin not in settings.cors_origins_list:
+    if origin and not settings.is_origin_allowed(origin):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Untrusted request origin.",
@@ -118,18 +117,14 @@ def get_current_user(
             detail="Invalid or expired authentication session.",
         ) from exc
 
-    if not is_session_active(session_id=session_id, user_id=user_id):
+    user = get_active_session_user(session_id=session_id, user_id=user_id)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session is no longer active.",
         )
 
-    user = get_user_by_id(user_id)
-    if (
-        user is None
-        or user["account_status"] != "active"
-        or user["is_mobile_verified"] != 1
-    ):
+    if user["account_status"] != "active" or user["is_mobile_verified"] != 1:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is not active.",

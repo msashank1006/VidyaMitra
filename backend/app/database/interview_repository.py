@@ -1,7 +1,7 @@
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, execute_batch
 from app.database.repository import utc_now_iso, validate_json_text
 
 ALLOWED_LIFECYCLE_TRANSITIONS = {
@@ -622,78 +622,155 @@ def delete_interview_session(
         return cursor.rowcount == 1
 
 
+def _assemble_interview_session(
+    sess: Any, q_rows: Sequence[Any], evt_count: int
+) -> Dict[str, Any]:
+    questions = []
+    for q in q_rows:
+        keys = set(q.keys())
+        ev = _safe_json_loads(q["evaluation_json"], {})
+        code_ev = _safe_json_loads(
+            q["code_evaluation_json"] if "code_evaluation_json" in keys else "{}", {}
+        )
+        if not code_ev and isinstance(ev, dict) and isinstance(ev.get("code_evaluation"), dict):
+            code_ev = ev.get("code_evaluation")
+        sm = _safe_json_loads(
+            q["speech_metrics_json"] if "speech_metrics_json" in keys else "{}", {}
+        )
+        am = _safe_json_loads(
+            q["audio_metadata_json"] if "audio_metadata_json" in keys else "{}", {}
+        )
+        qflags = _safe_json_loads(
+            q["transcription_quality_flags_json"]
+            if "transcription_quality_flags_json" in keys
+            else "{}",
+            {},
+        )
+        rhist = _safe_json_loads(
+            q["reassessment_history_json"] if "reassessment_history_json" in keys else "[]", []
+        )
+        t_text = q["transcript_text"] if "transcript_text" in keys else q["user_answer"]
+        orig_t = (
+            q["original_transcript"]
+            if ("original_transcript" in keys and q["original_transcript"])
+            else t_text
+        )
+        questions.append(
+            {
+                "id": q["id"],
+                "question_number": q["question_number"],
+                "question_text": q["question_text"],
+                "answer_format": (
+                    q["answer_format"]
+                    if ("answer_format" in keys and q["answer_format"])
+                    else "voice_explanation"
+                ),
+                "typed_answer": q["typed_answer"] if "typed_answer" in keys else "",
+                "submitted_code": q["submitted_code"] if "submitted_code" in keys else "",
+                "programming_language": (
+                    q["programming_language"] if "programming_language" in keys else ""
+                ),
+                "user_answer": q["user_answer"],
+                "transcript_text": t_text,
+                "original_transcript": orig_t,
+                "score": q["score"],
+                "evaluation": ev if ev and "score" in ev else None,
+                "code_evaluation": (
+                    code_ev if isinstance(code_ev, dict) and code_ev else None
+                ),
+                "speech_metrics": sm if sm else None,
+                "audio_metadata": am if am else None,
+                "transcription_quality_flags": (
+                    qflags if isinstance(qflags, dict) and qflags else None
+                ),
+                "reassessment_history": rhist if isinstance(rhist, list) else [],
+                "scoring_rubric_version": (
+                    q["scoring_rubric_version"]
+                    if ("scoring_rubric_version" in keys and q["scoring_rubric_version"])
+                    else "v2"
+                ),
+                "is_skipped": bool(q["is_skipped"]) if "is_skipped" in keys else False,
+                "reassessment_requested": (
+                    bool(q["reassessment_requested"])
+                    if "reassessment_requested" in keys
+                    else False
+                ),
+                "answered_at": q["answered_at"] if "answered_at" in keys else None,
+                "created_at": q["created_at"],
+            }
+        )
+    data = dict(sess)
+    data["use_resume"] = bool(data.get("use_resume", 0))
+    data["config"] = _safe_json_loads(data.get("config_json"), {})
+    data["system_check"] = _safe_json_loads(data.get("system_check_json"), {})
+    final_rep = _safe_json_loads(data.get("final_report_json"), {})
+    data["final_report"] = final_rep if final_rep else None
+    data["monitoring_events_count"] = int(evt_count)
+    data["questions"] = questions
+    return data
+
+
 def get_interview_session_detail(
     session_id: int, user_id: int, db_path: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     with db_connection(db_path) as conn:
-        sess = conn.execute(
-            "SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?;",
-            (session_id, user_id),
-        ).fetchone()
+        c_sess, c_q, c_evt = execute_batch(
+            conn,
+            (
+                (
+                    "SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?;",
+                    (session_id, user_id),
+                ),
+                (
+                    "SELECT * FROM interview_answers WHERE session_id = ? AND user_id = ? ORDER BY question_number ASC;",
+                    (session_id, user_id),
+                ),
+                (
+                    "SELECT COUNT(*) FROM interview_monitoring_events WHERE session_id = ? AND user_id = ?;",
+                    (session_id, user_id),
+                ),
+            ),
+            auto_close=True,
+        )
+        sess = c_sess.fetchone()
         if sess is None:
             return None
-        q_rows = conn.execute(
-            "SELECT * FROM interview_answers WHERE session_id = ? AND user_id = ? ORDER BY question_number ASC;",
-            (session_id, user_id),
-        ).fetchall()
-        evt_count_row = conn.execute(
-            "SELECT COUNT(*) FROM interview_monitoring_events WHERE session_id = ? AND user_id = ?;",
-            (session_id, user_id),
-        ).fetchone()
-        questions = []
-        for q in q_rows:
-            keys = set(q.keys())
-            ev = _safe_json_loads(q["evaluation_json"], {})
-            code_ev = _safe_json_loads(q["code_evaluation_json"] if "code_evaluation_json" in keys else "{}", {})
-            if not code_ev and isinstance(ev, dict) and isinstance(ev.get("code_evaluation"), dict):
-                code_ev = ev.get("code_evaluation")
-            sm = _safe_json_loads(q["speech_metrics_json"] if "speech_metrics_json" in keys else "{}", {})
-            am = _safe_json_loads(q["audio_metadata_json"] if "audio_metadata_json" in keys else "{}", {})
-            qflags = _safe_json_loads(q["transcription_quality_flags_json"] if "transcription_quality_flags_json" in keys else "{}", {})
-            rhist = _safe_json_loads(q["reassessment_history_json"] if "reassessment_history_json" in keys else "[]", [])
-            t_text = q["transcript_text"] if "transcript_text" in keys else q["user_answer"]
-            orig_t = q["original_transcript"] if ("original_transcript" in keys and q["original_transcript"]) else t_text
-            questions.append(
-                {
-                    "id": q["id"],
-                    "question_number": q["question_number"],
-                    "question_text": q["question_text"],
-                    "answer_format": q["answer_format"] if ("answer_format" in keys and q["answer_format"]) else "voice_explanation",
-                    "typed_answer": q["typed_answer"] if "typed_answer" in keys else "",
-                    "submitted_code": q["submitted_code"] if "submitted_code" in keys else "",
-                    "programming_language": q["programming_language"] if "programming_language" in keys else "",
-                    "user_answer": q["user_answer"],
-                    "transcript_text": t_text,
-                    "original_transcript": orig_t,
-                    "score": q["score"],
-                    "evaluation": ev if ev and "score" in ev else None,
-                    "code_evaluation": code_ev if isinstance(code_ev, dict) and code_ev else None,
-                    "speech_metrics": sm if sm else None,
-                    "audio_metadata": am if am else None,
-                    "transcription_quality_flags": qflags if isinstance(qflags, dict) and qflags else None,
-                    "reassessment_history": rhist if isinstance(rhist, list) else [],
-                    "scoring_rubric_version": q["scoring_rubric_version"] if ("scoring_rubric_version" in keys and q["scoring_rubric_version"]) else "v2",
-                    "is_skipped": bool(q["is_skipped"]) if "is_skipped" in keys else False,
-                    "reassessment_requested": bool(q["reassessment_requested"]) if "reassessment_requested" in keys else False,
-                    "answered_at": q["answered_at"] if "answered_at" in keys else None,
-                    "created_at": q["created_at"],
-                }
-            )
-        data = dict(sess)
-        data["use_resume"] = bool(data.get("use_resume", 0))
-        data["config"] = _safe_json_loads(data.get("config_json"), {})
-        data["system_check"] = _safe_json_loads(data.get("system_check_json"), {})
-        final_rep = _safe_json_loads(data.get("final_report_json"), {})
-        data["final_report"] = final_rep if final_rep else None
-        data["monitoring_events_count"] = int(evt_count_row[0]) if evt_count_row else 0
-        data["questions"] = questions
-        return data
+        q_rows = c_q.fetchall()
+        evt_count_row = c_evt.fetchone()
+        return _assemble_interview_session(
+            sess, q_rows, int(evt_count_row[0]) if evt_count_row else 0
+        )
 
 
-def list_interview_sessions_for_user(user_id: int, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_interview_sessions_for_user(
+    user_id: int, db_path: Optional[str] = None
+) -> List[Dict[str, Any]]:
     with db_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT id FROM interview_sessions WHERE user_id = ? ORDER BY id DESC;",
-            (user_id,),
-        ).fetchall()
-        return [get_interview_session_detail(int(r["id"]), user_id, db_path=db_path) for r in rows]
+        c_sess, c_q, c_evt = execute_batch(
+            conn,
+            (
+                ("SELECT * FROM interview_sessions WHERE user_id = ? ORDER BY id DESC;", (user_id,)),
+                (
+                    "SELECT * FROM interview_answers WHERE user_id = ? ORDER BY session_id DESC, question_number ASC;",
+                    (user_id,),
+                ),
+                (
+                    "SELECT session_id, COUNT(*) AS cnt FROM interview_monitoring_events WHERE user_id = ? GROUP BY session_id;",
+                    (user_id,),
+                ),
+            ),
+            auto_close=True,
+        )
+        sess_rows = c_sess.fetchall()
+        answers_by_sess: Dict[int, List[Any]] = {}
+        for q in c_q.fetchall():
+            answers_by_sess.setdefault(int(q["session_id"]), []).append(q)
+        events_by_sess = {int(r["session_id"]): int(r["cnt"]) for r in c_evt.fetchall()}
+        return [
+            _assemble_interview_session(
+                s,
+                answers_by_sess.get(int(s["id"]), []),
+                events_by_sess.get(int(s["id"]), 0),
+            )
+            for s in sess_rows
+        ]

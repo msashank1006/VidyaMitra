@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import AuroraPageHeader from '../components/AuroraPageHeader';
 import {
   CategoryBarChart,
@@ -17,16 +18,24 @@ export default function LearningRoadmapPage() {
   const [loading, setLoading] = useState(!location.state?.plan);
   const [error, setError] = useState('');
 
+  const loadPlan = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const list = await listCareerPlans();
+      if (list?.length) setPlan(list[0]);
+    } catch (err) {
+      setError(err.message || 'Unable to load learning roadmap.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!plan) {
-      listCareerPlans()
-        .then((list) => {
-          if (list?.length) setPlan(list[0]);
-        })
-        .catch((err) => setError(err.message || 'Unable to load learning roadmap.'))
-        .finally(() => setLoading(false));
+      loadPlan();
     }
-  }, [plan]);
+  }, [plan, loadPlan]);
 
   const handleToggle = async (task) => {
     setError('');
@@ -64,7 +73,17 @@ export default function LearningRoadmapPage() {
           illustration="roadmap"
           action={<Link to="/career-planner" className="btn btn-primary">Create Plan</Link>}
         />
-        <div className="card card-pastel-sky">No learning roadmap generated yet.</div>
+        {error ? (
+          <div role="alert" className="card alert-banner alert-error">
+            <p style={{ marginTop: 0 }}>{error}</p>
+            <button type="button" className="btn btn-primary" onClick={loadPlan}>
+              <RefreshCw size={16} />
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : (
+          <div className="card card-pastel-sky">No learning roadmap generated yet.</div>
+        )}
       </div>
     );
   }

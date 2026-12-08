@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from app.database.connection import db_connection, db_transaction
+from app.database.connection import db_connection, db_transaction, execute_batch
 from app.database.repository import utc_now_iso
 
 
@@ -48,17 +48,23 @@ def save_resume_record(
 def list_resumes_for_user(user_id: int, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """List resumes owned by user_id (newest first)."""
     with db_connection(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT id, original_filename, file_type, file_size_bytes,
-                   length(extracted_text) AS text_length, is_active, uploaded_at
-            FROM resumes
-            WHERE user_id = ?
-            ORDER BY id DESC;
-            """,
-            (user_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
+        (cursor,) = execute_batch(
+            conn,
+            (
+                (
+                    """
+                    SELECT id, original_filename, file_type, file_size_bytes,
+                           length(extracted_text) AS text_length, is_active, uploaded_at
+                    FROM resumes
+                    WHERE user_id = ?
+                    ORDER BY id DESC;
+                    """,
+                    (user_id,),
+                ),
+            ),
+            auto_close=True,
+        )
+        return [dict(r) for r in cursor.fetchall()]
 
 
 def get_resume_detail_for_user(
@@ -66,15 +72,22 @@ def get_resume_detail_for_user(
 ) -> Optional[Dict[str, Any]]:
     """Fetch a resume including extracted text only if owned by user_id."""
     with db_connection(db_path) as conn:
-        row = conn.execute(
-            """
-            SELECT id, original_filename, stored_filename, file_type,
-                   file_size_bytes, extracted_text, is_active, uploaded_at
-            FROM resumes
-            WHERE id = ? AND user_id = ?;
-            """,
-            (resume_id, user_id),
-        ).fetchone()
+        (cursor,) = execute_batch(
+            conn,
+            (
+                (
+                    """
+                    SELECT id, original_filename, stored_filename, file_type,
+                           file_size_bytes, extracted_text, is_active, uploaded_at
+                    FROM resumes
+                    WHERE id = ? AND user_id = ?;
+                    """,
+                    (resume_id, user_id),
+                ),
+            ),
+            auto_close=True,
+        )
+        row = cursor.fetchone()
         return dict(row) if row else None
 
 
@@ -168,19 +181,25 @@ def list_analyses_for_user(user_id: int, db_path: Optional[str] = None) -> List[
     import json
 
     with db_connection(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT a.id, a.resume_id, r.original_filename, a.target_role,
-                   a.overall_score, a.report_json, a.model_used, a.created_at
-            FROM resume_analyses a
-            JOIN resumes r ON r.id = a.resume_id
-            WHERE a.user_id = ?
-            ORDER BY a.id DESC;
-            """,
-            (user_id,),
-        ).fetchall()
+        (cursor,) = execute_batch(
+            conn,
+            (
+                (
+                    """
+                    SELECT a.id, a.resume_id, r.original_filename, a.target_role,
+                           a.overall_score, a.report_json, a.model_used, a.created_at
+                    FROM resume_analyses a
+                    JOIN resumes r ON r.id = a.resume_id
+                    WHERE a.user_id = ?
+                    ORDER BY a.id DESC;
+                    """,
+                    (user_id,),
+                ),
+            ),
+            auto_close=True,
+        )
         results = []
-        for r in rows:
+        for r in cursor.fetchall():
             item = dict(r)
             item["report"] = json.loads(item.pop("report_json"))
             results.append(item)

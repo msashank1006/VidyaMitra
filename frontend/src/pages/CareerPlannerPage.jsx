@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import AuroraPageHeader from '../components/AuroraPageHeader';
 import AutocompleteInput from '../components/AutocompleteInput';
 import { CategoryBarChart, CHART_COLORS } from '../components/charts/AnalyticsCharts';
@@ -16,12 +17,22 @@ export default function CareerPlannerPage() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    listCareerPlans()
-      .then((list) => setPlans(list || []))
-      .catch((err) => setError(err.message || 'Unable to load saved career plans.'))
-      .finally(() => setLoading(false));
+  const loadPlans = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const list = await listCareerPlans();
+      setPlans(list || []);
+    } catch (err) {
+      setError(err.message || 'Unable to load saved career plans.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadPlans();
+  }, [loadPlans]);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -53,8 +64,12 @@ export default function CareerPlannerPage() {
       />
 
       {error && (
-        <div role="alert" className="card alert-banner alert-error">
-          {error}
+        <div role="alert" className="card alert-banner alert-error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary" onClick={loadPlans}>
+            <RefreshCw size={15} />
+            <span>Reload Plans</span>
+          </button>
         </div>
       )}
 

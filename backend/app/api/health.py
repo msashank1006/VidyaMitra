@@ -11,6 +11,18 @@ logger = logging.getLogger("vidyamitra.health")
 router = APIRouter(tags=["Health"])
 
 
+@router.get("/health/live", response_model=HealthResponse, summary="Lightweight Liveness Check")
+def liveness_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
+    """Return fast process liveness with zero database, AI, or model overhead."""
+    return HealthResponse(
+        status="healthy",
+        app_name=settings.APP_NAME,
+        environment=settings.APP_ENV,
+        version=settings.APP_VERSION,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+    )
+
+
 @router.get("/health", response_model=HealthResponse, summary="Backend Health Check")
 def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
     """Return service health metadata and verify database connectivity."""

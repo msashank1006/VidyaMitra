@@ -1,7 +1,8 @@
 from functools import lru_cache
 import os
 from pathlib import Path
-from typing import List
+import re
+from typing import List, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -161,6 +162,23 @@ class Settings(BaseSettings):
         if fe and fe not in origins:
             origins.append(fe)
         return origins
+
+    @property
+    def local_dev_origin_regex(self) -> Optional[str]:
+        """Allow standard local Vite dev/preview ports only in local development."""
+        if self.APP_ENV.strip().lower() in ("development", "local"):
+            return r"^http://(localhost|127\.0\.0\.1):(517[3-9]|4173)$"
+        return None
+
+    def is_origin_allowed(self, origin: str) -> bool:
+        """Check whether an Origin header matches configured origins or local Vite dev ports."""
+        normalized = _strip_wrapping_quotes(origin).rstrip("/")
+        if not normalized:
+            return False
+        if normalized in self.cors_origins_list:
+            return True
+        dev_pattern = self.local_dev_origin_regex
+        return bool(dev_pattern and re.fullmatch(dev_pattern, normalized))
 
     @property
     def use_turso(self) -> bool:

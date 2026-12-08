@@ -25,9 +25,7 @@ export default function ResumeReportPage() {
       .then((list) => {
         if (!active) return;
         setReports(list || []);
-        if (!selected && list?.length) {
-          setSelected(list[0]);
-        }
+        setSelected((prev) => prev || (list?.length ? list[0] : null));
       })
       .catch((err) => {
         if (active) setError(err.message || 'Unable to load evaluation reports.');
@@ -38,7 +36,7 @@ export default function ResumeReportPage() {
     return () => {
       active = false;
     };
-  }, [selected]);
+  }, []);
 
   if (loading) {
     return (

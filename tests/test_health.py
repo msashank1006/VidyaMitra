@@ -127,3 +127,63 @@ def test_not_found_uses_centralized_error_format():
         assert data["error"] == "http_error"
         assert "message" in data
         assert "request_id" in data
+
+
+def test_live_liveness_endpoint_has_zero_db_overhead(monkeypatch):
+    with TestClient(app) as client:
+        def _fail_db():
+            raise DatabaseConnectionError("DB unreachable")
+
+        monkeypatch.setattr("app.api.health.check_database_health", _fail_db)
+        resp = client.get("/api/health/live")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "healthy"
+        assert data["app_name"] == "VidyaMitra"
+        assert "timestamp" in data
+
+
+def test_cors_preflight_allows_local_vite_ports_and_rejects_untrusted_origins():
+    with TestClient(app) as client:
+        local_origins = (
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5174",
+        )
+        preflight_targets = (
+            ("/api/health", "GET"),
+            ("/api/auth/me", "GET"),
+            ("/api/auth/otp-config", "GET"),
+            ("/api/auth/login", "POST"),
+        )
+        for origin in local_origins:
+            for path, method in preflight_targets:
+                resp = client.options(
+                    path,
+                    headers={
+                        "Origin": origin,
+                        "Access-Control-Request-Method": method,
+                        "Access-Control-Request-Headers": "content-type, x-csrf-token",
+                    },
+                )
+                assert resp.status_code == 200
+                assert resp.headers.get("access-control-allow-origin") == origin
+                assert resp.headers.get("access-control-allow-credentials") == "true"
+                allow_headers = (resp.headers.get("access-control-allow-headers") or "").lower()
+                assert "x-csrf-token" in allow_headers
+
+        for bad_origin in (
+            "https://evil.example.com",
+            "http://evil-localhost:5174",
+            "http://localhost:9999",
+        ):
+            bad_resp = client.options(
+                "/api/auth/login",
+                headers={
+                    "Origin": bad_origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "content-type",
+                },
+            )
+            assert bad_resp.status_code == 400

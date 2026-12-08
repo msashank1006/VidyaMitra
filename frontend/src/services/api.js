@@ -7,9 +7,89 @@ const DEFAULT_API_BASE_URL =
     ? '/api'
     : 'http://localhost:8000/api';
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
-const DEFAULT_TIMEOUT_MS = 45000;
+const DEFAULT_TIMEOUT_MS = 55000;
+const TRANSIENT_STATUS_CODES = new Set([408, 502, 503, 504]);
+const STARTUP_RECOVERY_WINDOW_MS = 75000;
 
 let cachedCsrfToken = '';
+let retryBackoffScheduleMs = [1200, 2500];
+const USER_GET_CACHE_TTL_MS = 15000;
+let userCacheScope = '';
+let cacheGeneration = 0;
+const userGetCache = new Map();
+const inFlightGetRequests = new Map();
+let apiStatusState = {
+  state: 'checking',
+  label: 'Checking API...',
+  hasConnectedOnce: false,
+  startedAt: Date.now(),
+  appInfo: null,
+};
+let inFlightHealthCheck = null;
+const apiStatusListeners = new Set();
+
+function emitApiStatus(nextPartial) {
+  apiStatusState = { ...apiStatusState, ...nextPartial };
+  for (const listener of apiStatusListeners) {
+    try {
+      listener(apiStatusState);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function getApiStatusSnapshot() {
+  return apiStatusState;
+}
+
+export function subscribeApiStatus(listener) {
+  apiStatusListeners.add(listener);
+  try {
+    listener(apiStatusState);
+  } catch {
+    // Ignore initial notification errors
+  }
+  return () => {
+    apiStatusListeners.delete(listener);
+  };
+}
+
+export function __setApiRetryScheduleForTests(delays) {
+  retryBackoffScheduleMs = Array.isArray(delays) ? delays : [1200, 2500];
+}
+
+export function clearApiCache() {
+  cacheGeneration += 1;
+  userGetCache.clear();
+  inFlightGetRequests.clear();
+}
+
+export function setApiCacheScope(userId) {
+  const nextScope = userId !== null && userId !== undefined && userId !== '' ? String(userId) : '';
+  if (nextScope !== userCacheScope) {
+    userCacheScope = nextScope;
+    clearApiCache();
+  } else if (!nextScope) {
+    clearApiCache();
+  }
+}
+
+export function __resetApiClientStateForTests() {
+  cachedCsrfToken = '';
+  inFlightHealthCheck = null;
+  userCacheScope = '';
+  clearApiCache();
+  cacheGeneration = 0;
+  retryBackoffScheduleMs = [1200, 2500];
+  apiStatusState = {
+    state: 'checking',
+    label: 'Checking API...',
+    hasConnectedOnce: false,
+    startedAt: Date.now(),
+    appInfo: null,
+  };
+}
 
 function getCookie(name) {
   const match = document.cookie
@@ -18,15 +98,134 @@ function getCookie(name) {
   return match ? decodeURIComponent(match.split('=')[1]) : '';
 }
 
+function parseRetryAfterMs(response) {
+  const raw = response?.headers?.get?.('Retry-After');
+  if (!raw) return 0;
+  const trimmed = String(raw).trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, 15000);
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.min(Math.max(parsedDate - Date.now(), 0), 15000);
+  }
+  return 0;
+}
+
+function getFriendlyStatusMessage(statusCode, rawServerMessage, retryAfterMs = 0) {
+  const serverMsg = typeof rawServerMessage === 'string' ? rawServerMessage.trim() : '';
+  const retrySec = retryAfterMs > 0 ? Math.ceil(retryAfterMs / 1000) : 0;
+
+  if (statusCode === 502) {
+    return 'Server is starting. Please wait a moment.';
+  }
+  if (statusCode === 503) {
+    if (serverMsg) return serverMsg;
+    return 'Server is temporarily unavailable or starting up. Please try again in a moment.';
+  }
+  if (statusCode === 504) {
+    return 'Server is taking longer than expected to wake up. Please wait a moment and try again.';
+  }
+  if (statusCode === 413) {
+    return serverMsg || 'Uploaded file or request exceeds the maximum allowed size.';
+  }
+  if (statusCode === 429) {
+    if (serverMsg) return serverMsg;
+    return retrySec
+      ? `Too many requests. Please wait ${retrySec}s and try again.`
+      : 'Too many requests. Please wait a moment and try again.';
+  }
+  if (serverMsg) return serverMsg;
+
+  switch (statusCode) {
+    case 400:
+      return 'Invalid request. Please check your input and try again.';
+    case 401:
+      return 'Authentication required. Please sign in again.';
+    case 403:
+      return 'Permission denied or security check failed. Please refresh and try again.';
+    case 404:
+      return 'Requested resource was not found.';
+    case 422:
+      return 'Please check the submitted fields and fix any validation errors.';
+    case 500:
+      return 'An unexpected server error occurred. Please try again shortly.';
+    default:
+      return `API request failed with status ${statusCode}`;
+  }
+}
+
+function buildApiError({
+  message,
+  status = 0,
+  isTransient = false,
+  isNetworkError = false,
+  isTimeout = false,
+  retryAfterMs = 0,
+}) {
+  const error = new Error(message);
+  error.status = status;
+  error.isTransient = isTransient;
+  error.isNetworkError = isNetworkError;
+  error.isTimeout = isTimeout;
+  error.retryAfterMs = retryAfterMs;
+  return error;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function markTransientFailure() {
+  const elapsed = Date.now() - apiStatusState.startedAt;
+  if (!apiStatusState.hasConnectedOnce && elapsed < STARTUP_RECOVERY_WINDOW_MS) {
+    emitApiStatus({
+      state: 'starting',
+      label: 'Server is starting. Please wait a moment.',
+    });
+  } else if (apiStatusState.hasConnectedOnce) {
+    emitApiStatus({
+      state: 'reconnecting',
+      label: 'Reconnecting to server...',
+    });
+  } else {
+    emitApiStatus({
+      state: 'offline',
+      label: 'API Offline — retrying automatically',
+    });
+  }
+}
+
+function markConnected(healthInfo = null) {
+  const info = healthInfo || apiStatusState.appInfo || { app_name: 'VidyaMitra', version: '0.1.0' };
+  emitApiStatus({
+    state: 'connected',
+    hasConnectedOnce: true,
+    appInfo: info,
+    label: `API Connected (${info.app_name || 'VidyaMitra'} v${info.version || '0.1.0'})`,
+  });
+}
+
 async function fetchFreshCsrfToken() {
-  const res = await fetch(`${API_BASE_URL}/auth/csrf`, { credentials: 'include' });
-  if (res.ok) {
-    const csrfData = await res.json().catch(() => null);
-    const token = csrfData?.csrf_token || getCookie('vidyamitra_csrf') || '';
-    if (token) {
-      cachedCsrfToken = token;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 45000);
+  try {
+    const res = await fetch(`${API_BASE_URL}/auth/csrf`, {
+      credentials: 'include',
+      signal: controller.signal,
+    });
+    if (res.ok) {
+      const csrfData = await res.json().catch(() => null);
+      const token = csrfData?.csrf_token || getCookie('vidyamitra_csrf') || '';
+      if (token) {
+        cachedCsrfToken = token;
+      }
+      return token;
     }
-    return token;
+  } catch {
+    // Let subsequent mutation error handling surface network/server state cleanly
+  } finally {
+    clearTimeout(timeoutId);
   }
   return getCookie('vidyamitra_csrf') || cachedCsrfToken || '';
 }
@@ -50,10 +249,42 @@ export async function ensureCsrfToken(forceRefresh = false) {
 export async function apiRequest(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
   const method = (options.method || 'GET').toUpperCase();
+  const isSafeRead = method === 'GET' || method === 'HEAD';
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+  const canRetryTransient = isSafeRead && !options.disableRetry;
+  const maxRetries = canRetryTransient ? retryBackoffScheduleMs.length : 0;
+
+  if (isMutation) {
+    clearApiCache();
+  }
+
+  const isCacheableGet =
+    method === 'GET' &&
+    !endpoint.startsWith('/auth/') &&
+    !endpoint.startsWith('/health') &&
+    !options.disableCache;
+  const requestScope = userCacheScope;
+  const requestGeneration = cacheGeneration;
+  const cacheKey = isCacheableGet ? `${requestScope || 'anon'}::${endpoint}` : '';
+
+  if (isCacheableGet && !options.bypassCache) {
+    if (requestScope) {
+      const cached = userGetCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
+      if (cached) {
+        userGetCache.delete(cacheKey);
+      }
+    }
+    const existingInFlight = inFlightGetRequests.get(cacheKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+  }
 
   const isFormData = options.body instanceof FormData;
-  const headers = {
+  const baseHeaders = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers || {}),
   };
@@ -65,82 +296,229 @@ export async function apiRequest(endpoint, options = {}) {
     }
     if (csrf) {
       cachedCsrfToken = csrf;
-      headers['X-CSRF-Token'] = csrf;
+      baseHeaders['X-CSRF-Token'] = csrf;
     }
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || DEFAULT_TIMEOUT_MS);
+  const executeAttemptLoop = async () => {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || DEFAULT_TIMEOUT_MS);
 
-  try {
-    const response = await fetch(url, {
-      ...options,
-      method,
-      credentials: 'include',
-      signal: controller.signal,
-      headers,
-    });
-
-    if (
-      response.status === 401 &&
-      !options.skipRefresh &&
-      !endpoint.startsWith('/auth/login') &&
-      !endpoint.startsWith('/auth/refresh')
-    ) {
-      const refreshCsrf = getCookie('vidyamitra_csrf') || cachedCsrfToken || (await fetchFreshCsrfToken());
-      const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
+    try {
+      const response = await fetch(url, {
+        ...options,
+        method,
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(refreshCsrf ? { 'X-CSRF-Token': refreshCsrf } : {}),
-        },
+        signal: controller.signal,
+        headers: baseHeaders,
       });
-      if (refreshRes.ok) {
-        return apiRequest(endpoint, { ...options, skipRefresh: true });
-      }
-    }
-
-    const data = await response.json().catch(() => null);
-    if (!response.ok) {
-      const message =
-        data?.detail ||
-        data?.message ||
-        `API request failed with status ${response.status}`;
 
       if (
-        response.status === 403 &&
-        isMutation &&
-        !options.skipCsrfRetry &&
-        String(message).toLowerCase().includes('csrf')
+        response.status === 401 &&
+        !options.skipRefresh &&
+        !endpoint.startsWith('/auth/login') &&
+        !endpoint.startsWith('/auth/refresh')
       ) {
-        cachedCsrfToken = '';
-        const freshCsrf = await fetchFreshCsrfToken();
-        return apiRequest(endpoint, {
-          ...options,
-          skipCsrfRetry: true,
-          _retryCsrfToken: freshCsrf,
+        const refreshCsrf =
+          getCookie('vidyamitra_csrf') || cachedCsrfToken || (await fetchFreshCsrfToken());
+        const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(refreshCsrf ? { 'X-CSRF-Token': refreshCsrf } : {}),
+          },
+        }).catch(() => null);
+        if (refreshRes?.ok && requestScope === userCacheScope && requestGeneration === cacheGeneration) {
+          return apiRequest(endpoint, { ...options, skipRefresh: true });
+        }
+      }
+
+      let data = null;
+      let jsonParseFailed = false;
+      if (response.status !== 204) {
+        try {
+          data = await response.json();
+        } catch {
+          jsonParseFailed = true;
+          data = null;
+        }
+      }
+
+      if (!response.ok) {
+        const retryAfterMs = parseRetryAfterMs(response);
+        const validationDetail =
+          response.status === 422 && Array.isArray(data?.details) && data.details[0]?.msg
+            ? String(data.details[0].msg)
+            : '';
+        const rawServerMessage = validationDetail || data?.detail || data?.message || '';
+        const message = getFriendlyStatusMessage(
+          response.status,
+          rawServerMessage,
+          retryAfterMs
+        );
+
+        if (
+          response.status === 403 &&
+          isMutation &&
+          !options.skipCsrfRetry &&
+          String(message).toLowerCase().includes('csrf')
+        ) {
+          cachedCsrfToken = '';
+          const freshCsrf = await fetchFreshCsrfToken();
+          return apiRequest(endpoint, {
+            ...options,
+            skipCsrfRetry: true,
+            _retryCsrfToken: freshCsrf,
+          });
+        }
+
+        const isTransient = TRANSIENT_STATUS_CODES.has(response.status);
+        if (isTransient) {
+          markTransientFailure();
+          if (canRetryTransient && attempt < maxRetries) {
+            const backoff = retryBackoffScheduleMs[attempt] || 1500;
+            const waitMs = retryAfterMs > 0 ? Math.max(retryAfterMs, backoff) : backoff;
+            await sleepMs(waitMs);
+            continue;
+          }
+        }
+
+        throw buildApiError({
+          message,
+          status: response.status,
+          isTransient,
+          retryAfterMs,
         });
       }
 
-      const error = new Error(message);
-      error.status = response.status;
-      throw error;
-    }
+      if (jsonParseFailed) {
+        throw buildApiError({
+          message: 'Received an invalid response from the server. Please try again.',
+          status: response.status,
+          isTransient: false,
+        });
+      }
 
-    return data;
-  } catch (err) {
-    if (err?.name === 'AbortError') {
-      const timeoutError = new Error(
-        'Request timed out while waiting for the server. Please try again.'
-      );
-      timeoutError.status = 408;
-      throw timeoutError;
+      if (endpoint.startsWith('/health')) {
+        if (data?.status === 'healthy' || data?.status === 'alive') {
+          markConnected(data);
+        } else if (data?.status === 'degraded') {
+          emitApiStatus({
+            state: 'degraded',
+            hasConnectedOnce: true,
+            appInfo: data,
+            label: 'API Degraded (Database unavailable)',
+          });
+        }
+      } else if (
+        endpoint !== '/auth/csrf' &&
+        apiStatusState.state !== 'connected' &&
+        apiStatusState.state !== 'degraded'
+      ) {
+        markConnected();
+      }
+
+      if (isMutation) {
+        clearApiCache();
+      } else if (
+        isCacheableGet &&
+        !options.bypassCache &&
+        requestScope &&
+        requestScope === userCacheScope &&
+        requestGeneration === cacheGeneration
+      ) {
+        userGetCache.set(cacheKey, {
+          value: data,
+          expiresAt: Date.now() + USER_GET_CACHE_TTL_MS,
+        });
+      }
+
+      return data;
+    } catch (err) {
+      if (err?.status) {
+        if (err.status === 401 || err.status === 403) {
+          clearApiCache();
+        }
+        throw err;
+      }
+
+      const isTimeout = err?.name === 'AbortError';
+      const isNetworkError = !isTimeout;
+      markTransientFailure();
+
+      if (canRetryTransient && attempt < maxRetries) {
+        const waitMs = retryBackoffScheduleMs[attempt] || 1500;
+        await sleepMs(waitMs);
+        continue;
+      }
+
+      if (isTimeout) {
+        throw buildApiError({
+          message: 'Server is starting or taking too long to respond. Please wait a moment and try again.',
+          status: 408,
+          isTransient: true,
+          isTimeout: true,
+        });
+      }
+
+      throw buildApiError({
+        message: 'Unable to reach the server. Please check your connection or wait while the server starts.',
+        status: 0,
+        isTransient: true,
+        isNetworkError,
+      });
+    } finally {
+      clearTimeout(timeoutId);
     }
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
   }
+  };
+
+  if (isCacheableGet && !options.bypassCache) {
+    const promise = executeAttemptLoop().finally(() => {
+      if (inFlightGetRequests.get(cacheKey) === promise) {
+        inFlightGetRequests.delete(cacheKey);
+      }
+    });
+    inFlightGetRequests.set(cacheKey, promise);
+    return promise;
+  }
+
+  return executeAttemptLoop();
+}
+
+export async function refreshBackendHealth({ timeoutMs = 12000 } = {}) {
+  if (inFlightHealthCheck) {
+    return inFlightHealthCheck;
+  }
+  inFlightHealthCheck = (async () => {
+    try {
+      const data = await apiRequest('/health', {
+        method: 'GET',
+        skipRefresh: true,
+        disableRetry: true,
+        timeoutMs,
+      });
+      if (data?.status === 'healthy' || data?.status === 'alive') {
+        markConnected(data);
+      } else if (data?.status === 'degraded') {
+        emitApiStatus({
+          state: 'degraded',
+          hasConnectedOnce: true,
+          appInfo: data,
+          label: 'API Degraded (Database unavailable)',
+        });
+      }
+      return data;
+    } catch (err) {
+      markTransientFailure();
+      throw err;
+    } finally {
+      inFlightHealthCheck = null;
+    }
+  })();
+  return inFlightHealthCheck;
 }
 
 export async function getOtpConfig() {
@@ -171,7 +549,11 @@ export async function reportOtpDispatchFailed({ challengeId, purpose }) {
 }
 
 export async function getHealthStatus() {
-  return apiRequest('/health', { skipRefresh: true });
+  return apiRequest('/health', { skipRefresh: true, disableRetry: true });
+}
+
+export async function getLiveHealthStatus() {
+  return apiRequest('/health/live', { skipRefresh: true, disableRetry: true });
 }
 
 export async function registerUser({ fullName, email, mobileNumber, password }) {
@@ -305,7 +687,7 @@ export async function uploadProfileAvatar({ file, offsetX = 0, offsetY = 0, zoom
   return apiRequest('/profile/avatar', {
     method: 'POST',
     body: formData,
-    timeoutMs: 25000,
+    timeoutMs: 55000,
   });
 }
 
@@ -323,7 +705,7 @@ export async function uploadResume(file) {
   return apiRequest('/resumes/upload', {
     method: 'POST',
     body: formData,
-    timeoutMs: 20000,
+    timeoutMs: 55000,
   });
 }
 
@@ -342,7 +724,7 @@ export async function deleteResume(resumeId) {
 export async function analyzeResume(resumeId, targetRole = '') {
   return apiRequest(`/resumes/${resumeId}/analyze`, {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify({ target_role: targetRole }),
   });
 }
@@ -358,7 +740,7 @@ export async function listResumeReports() {
 export async function analyzeSkillGap(targetRole, resumeId = null) {
   return apiRequest('/skills/analyze', {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify({ target_role: targetRole, resume_id: resumeId }),
   });
 }
@@ -370,7 +752,7 @@ export async function listSkillGaps() {
 export async function chatWithAssistant(message) {
   return apiRequest('/assistant/chat', {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify({ message }),
   });
 }
@@ -401,7 +783,7 @@ export async function startInterview({
 }) {
   return apiRequest('/interview/start', {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify({
       job_role: jobRole,
       interview_type: interviewType,
@@ -444,14 +826,14 @@ export async function transcribeInterviewAudio(sessionId, questionNumber, audioB
   return apiRequest(`/interview/sessions/${sessionId}/transcribe`, {
     method: 'POST',
     body: formData,
-    timeoutMs: 50000,
+    timeoutMs: 65000,
   });
 }
 
 export async function submitSpokenAnswer(sessionId, payload) {
   return apiRequest(`/interview/sessions/${sessionId}/spoken-answer`, {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify(payload),
   });
 }
@@ -459,7 +841,7 @@ export async function submitSpokenAnswer(sessionId, payload) {
 export async function submitHybridAnswer(sessionId, payload) {
   return apiRequest(`/interview/sessions/${sessionId}/hybrid-answer`, {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify(payload),
   });
 }
@@ -481,7 +863,7 @@ export async function recordInterviewEvents(sessionId, events) {
 export async function completeInterviewSession(sessionId) {
   return apiRequest(`/interview/sessions/${sessionId}/complete`, {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
   });
 }
 
@@ -512,7 +894,7 @@ export async function reassessInterviewTranscript(
   }
   return apiRequest(`/interview/sessions/${sessionId}/reassess`, {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify(payload),
   });
 }
@@ -536,7 +918,7 @@ export async function submitInterviewAnswer({
 }) {
   return apiRequest('/interview/answer', {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify({
       session_id: sessionId,
       question_number: questionNumber,
@@ -560,7 +942,7 @@ export async function getInterviewSession(sessionId) {
 export async function generateCareerRoadmap({ targetRole, timeframe }) {
   return apiRequest('/career/roadmap', {
     method: 'POST',
-    timeoutMs: 35000,
+    timeoutMs: 60000,
     body: JSON.stringify({ target_role: targetRole, timeframe }),
   });
 }

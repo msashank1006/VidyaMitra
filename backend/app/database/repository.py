@@ -1,8 +1,9 @@
 from datetime import datetime, timezone
 import json
+import sqlite3
 from typing import Any, Dict, List, Optional
 
-from app.database.connection import db_connection, db_transaction, is_using_turso
+from app.database.connection import db_connection, db_transaction, execute_batch, is_using_turso
 from app.database.exceptions import InvalidJSONDataError
 from app.database.schema import REQUIRED_TABLES
 
@@ -40,22 +41,43 @@ def validate_json_text(payload: Any) -> str:
 def check_database_health(db_path: Optional[str] = None) -> Dict[str, Any]:
     """Verify database connectivity via SELECT 1 and confirm required schema tables exist."""
     with db_connection(db_path) as conn:
-        ping = conn.execute("SELECT 1 AS ok;").fetchone()
+        ver_row = None
+        try:
+            c_ping, c_tables, c_ver = execute_batch(
+                conn,
+                (
+                    ("SELECT 1 AS ok;", ()),
+                    ("SELECT name FROM sqlite_master WHERE type = 'table';", ()),
+                    ("SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations;", ()),
+                ),
+                auto_close=True,
+            )
+            ping = c_ping.fetchone()
+            rows = c_tables.fetchall()
+            ver_row = c_ver.fetchone()
+        except sqlite3.Error as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+            c_ping, c_tables = execute_batch(
+                conn,
+                (
+                    ("SELECT 1 AS ok;", ()),
+                    ("SELECT name FROM sqlite_master WHERE type = 'table';", ()),
+                ),
+                auto_close=True,
+            )
+            ping = c_ping.fetchone()
+            rows = c_tables.fetchall()
+
         if not ping or ping["ok"] != 1:
             return {"ready": False, "schema_version": 0, "missing_tables": list(REQUIRED_TABLES)}
 
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table';"
-        ).fetchall()
         existing_tables = {row["name"] for row in rows}
         missing = [table for table in REQUIRED_TABLES if table not in existing_tables]
 
         schema_version = 0
-        if "schema_migrations" in existing_tables:
-            ver_row = conn.execute(
-                "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations;"
-            ).fetchone()
-            schema_version = int(ver_row["version"]) if ver_row else 0
+        if "schema_migrations" in existing_tables and ver_row is not None:
+            schema_version = int(ver_row["version"])
 
         return {
             "ready": len(missing) == 0 and schema_version >= 1,

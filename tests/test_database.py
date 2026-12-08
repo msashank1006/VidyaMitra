@@ -490,3 +490,284 @@ def test_turso_http_connection_crud_transactions_and_integrity_error(monkeypatch
     ]
     assert "BEGIN IMMEDIATE" in sql_sequence
     assert "ROLLBACK" in sql_sequence
+
+
+def test_turso_sticky_routing_validation_null_cells_and_timeout(monkeypatch):
+    import json as _json
+    import httpx
+    from app.config import get_settings
+    from app.database.connection import (
+        TursoHttpConnection,
+        _decode_hrana_cell,
+        db_transaction,
+        get_db_connection,
+    )
+    from app.database.exceptions import DatabaseConnectionError
+
+    # Null cell safety (both raw None and Hrana {"type": "null"})
+    assert _decode_hrana_cell(None) is None
+    assert _decode_hrana_cell({"type": "null"}) is None
+
+    # Minimum 15s HTTP timeout enforced for Turso connections
+    monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://vidyamitra-sin.turso.io")
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", "secret_turso_tok_123")
+    monkeypatch.setenv("DB_BUSY_TIMEOUT_MS", "5000")
+    get_settings.cache_clear()
+
+    seen_urls = []
+    injected_base_url = {"val": "https://sin-node2.vidyamitra.turso.io"}
+
+    def _sticky_handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        assert request.headers.get("authorization") == "Bearer secret_turso_tok_123"
+        body = _json.loads(request.content.decode("utf-8"))
+        reqs = body.get("requests") or []
+        if reqs[0].get("type") == "close":
+            return httpx.Response(200, json={"baton": None, "results": [{"type": "ok"}]})
+        sql = (reqs[0].get("stmt") or {}).get("sql", "").upper()
+        if sql.startswith("SELECT"):
+            return httpx.Response(
+                200,
+                json={
+                    "baton": "baton-sticky-1",
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "type": "execute",
+                                "result": {
+                                    "cols": [{"name": "val"}],
+                                    "rows": [[None]],
+                                    "affected_row_count": 0,
+                                },
+                            },
+                        }
+                    ],
+                },
+            )
+        resp_body = {
+            "baton": "baton-sticky-1",
+            "results": [{"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 0}}}],
+        }
+        if injected_base_url["val"] is not None:
+            resp_body["base_url"] = injected_base_url["val"]
+            injected_base_url["val"] = None
+        return httpx.Response(200, json=resp_body)
+
+    import app.database.connection as conn_mod
+
+    # Check timeout wiring via real get_db_connection with mocked execute
+    monkeypatch.setattr(TursoHttpConnection, "execute", lambda self, sql, params=(): None)
+    real_like_conn = get_db_connection()
+    try:
+        assert real_like_conn._timeout_seconds >= 15.0
+    finally:
+        real_like_conn._baton = None
+        real_like_conn.close()
+        get_settings.cache_clear()
+
+    monkeypatch.undo()
+    monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://vidyamitra-sin.turso.io")
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", "secret_turso_tok_123")
+    get_settings.cache_clear()
+
+    sticky_client = httpx.Client(transport=httpx.MockTransport(_sticky_handler))
+    sticky_conn = TursoHttpConnection(
+        database_url="libsql://vidyamitra-sin.turso.io",
+        auth_token="secret_turso_tok_123",
+        client=sticky_client,
+    )
+    monkeypatch.setattr(conn_mod, "get_db_connection", lambda db_path=None: sticky_conn)
+    try:
+        with db_transaction() as c:
+            row = c.execute("SELECT NULL AS val;").fetchone()
+            assert row["val"] is None
+    finally:
+        sticky_client.close()
+        get_settings.cache_clear()
+
+    assert seen_urls[0] == "https://vidyamitra-sin.turso.io/v2/pipeline"
+    assert seen_urls[1] == "https://sin-node2.vidyamitra.turso.io/v2/pipeline"
+    assert seen_urls[2] == "https://sin-node2.vidyamitra.turso.io/v2/pipeline"
+
+    # Reject untrusted base_url destinations before any Bearer credential is forwarded
+    for bad_base_url in (
+        "http://sin-node2.turso.io",
+        "https://evil.example.com",
+        "https://turso.io.attacker.com",
+        "https://user:pass@sin-node2.turso.io",
+        "https://169.254.169.254",
+    ):
+        dispatched_hosts = []
+
+        def _bad_redirect_handler(request: httpx.Request, target=bad_base_url) -> httpx.Response:
+            dispatched_hosts.append(str(request.url))
+            return httpx.Response(
+                200,
+                json={
+                    "baton": "baton-bad",
+                    "base_url": target,
+                    "results": [{"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 0}}}],
+                },
+            )
+
+        bad_client = httpx.Client(transport=httpx.MockTransport(_bad_redirect_handler))
+        bad_conn = TursoHttpConnection(
+            database_url="libsql://vidyamitra-sin.turso.io",
+            auth_token="secret_turso_tok_123",
+            client=bad_client,
+        )
+        try:
+            with pytest.raises(DatabaseConnectionError, match="Untrusted Turso base_url"):
+                bad_conn.execute("SELECT 1;")
+            assert dispatched_hosts == ["https://vidyamitra-sin.turso.io/v2/pipeline"]
+        finally:
+            bad_conn._baton = None
+            bad_conn.close()
+            bad_client.close()
+
+
+def test_turso_pipeline_batch_pooling_and_single_roundtrip_health(monkeypatch):
+    """Verify Turso HTTP client pooling, batched pipeline + auto_close, and 1-RTT health checks."""
+    import json as _json
+    import httpx
+    from app.config import get_settings
+    from app.database.connection import (
+        TursoHttpConnection,
+        close_pooled_turso_clients,
+        db_connection,
+        execute_batch,
+    )
+    from app.database.repository import check_database_health
+
+    # Pooled clients are reused across consecutive TursoHttpConnection instances
+    close_pooled_turso_clients()
+    c1 = TursoHttpConnection("libsql://pool-test.turso.io", "tok_pool", timeout_seconds=15.0)
+    c2 = TursoHttpConnection("libsql://pool-test.turso.io", "tok_pool", timeout_seconds=15.0)
+    assert c1._client is c2._client
+    c1.close()
+    c2.close()
+    assert not c1._client.is_closed
+    close_pooled_turso_clients()
+
+    # Single-round-trip check_database_health via execute_batch(..., auto_close=True)
+    http_posts = []
+
+    def _health_batch_handler(request: httpx.Request) -> httpx.Response:
+        payload = _json.loads(request.content.decode("utf-8"))
+        reqs = payload.get("requests") or []
+        http_posts.append(reqs)
+        results = []
+        for req in reqs:
+            if req.get("type") == "close":
+                results.append({"type": "ok"})
+                continue
+            sql = (req.get("stmt") or {}).get("sql", "").upper()
+            if "SELECT 1 AS OK" in sql:
+                res = {"cols": [{"name": "ok"}], "rows": [[{"type": "integer", "value": "1"}]], "affected_row_count": 0}
+            elif "SQLITE_MASTER" in sql:
+                from app.database.schema import REQUIRED_TABLES
+                tbls = list(REQUIRED_TABLES) + ["schema_migrations"]
+                res = {
+                    "cols": [{"name": "name"}],
+                    "rows": [[{"type": "text", "value": t}] for t in tbls],
+                    "affected_row_count": 0,
+                }
+            else:
+                res = {"cols": [{"name": "version"}], "rows": [[{"type": "integer", "value": "8"}]], "affected_row_count": 0}
+            results.append({"type": "ok", "response": {"type": "execute", "result": res}})
+        return httpx.Response(200, json={"baton": None, "results": results})
+
+    monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://health-batch.turso.io")
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", "tok_health")
+    get_settings.cache_clear()
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(_health_batch_handler))
+    fake_conn = TursoHttpConnection("libsql://health-batch.turso.io", "tok_health", client=mock_client)
+    import app.database.connection as conn_mod
+    monkeypatch.setattr(conn_mod, "get_db_connection", lambda db_path=None: fake_conn)
+    try:
+        health = check_database_health()
+        assert health["ready"] is True
+        assert health["database"] == "turso_libsql"
+        assert health["schema_version"] == 8
+        assert len(http_posts) == 1
+        assert [r.get("type") for r in http_posts[0]] == ["execute", "execute", "execute", "close"]
+        assert fake_conn._baton is None
+    finally:
+        monkeypatch.undo()
+        mock_client.close()
+        get_settings.cache_clear()
+
+    # Also verify execute_batch works cleanly over local sqlite3
+    with db_connection(":memory:") as local_conn:
+        c_one, c_two = execute_batch(local_conn, (("SELECT 7 AS n;", ()), ("SELECT 'ok' AS s;", ())), auto_close=True)
+        assert c_one.fetchone()["n"] == 7
+        assert c_two.fetchone()["s"] == "ok"
+
+
+def test_turso_pipeline_and_migration_script_reject_untrusted_urls():
+    """Verify both runtime connection.py and migrate_sqlite_to_turso.py block untrusted Turso URLs and base_url redirects."""
+    import importlib.util
+    from pathlib import Path
+    import httpx
+    from app.database.connection import TursoHttpConnection
+    from app.database.exceptions import DatabaseConnectionError
+
+    script_path = Path(__file__).resolve().parent.parent / "backend" / "scripts" / "migrate_sqlite_to_turso.py"
+    spec = importlib.util.spec_from_file_location("migrate_sqlite_to_turso", script_path)
+    migrate_mod = importlib.util.module_from_spec(spec)
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(migrate_mod)
+
+    untrusted_initial_urls = (
+        "http://vidyamitra-sin.turso.io",
+        "ws://vidyamitra-sin.turso.io",
+        "https://evil.example.com",
+        "libsql://turso.io.attacker.com",
+        "https://user:pass@vidyamitra-sin.turso.io",
+        "https://vidyamitra-sin.turso.io:8443",
+        "https://vidyamitra-sin.turso.io?leak=1",
+        "https://169.254.169.254/v2/pipeline",
+    )
+    for bad_url in untrusted_initial_urls:
+        with pytest.raises(DatabaseConnectionError):
+            TursoHttpConnection(bad_url, "secret_tok_never_sent")
+        with pytest.raises(migrate_mod.MigrationError):
+            migrate_mod.TursoPipelineSession(bad_url, "secret_tok_never_sent")
+
+    # Migration script also blocks untrusted sticky base_url redirects before sending credentials again
+    for bad_base_url in (
+        "http://sin-node2.turso.io",
+        "https://evil.example.com",
+        "https://turso.io.attacker.com",
+        "https://user:pass@sin-node2.turso.io",
+        "https://169.254.169.254",
+    ):
+        dispatched = []
+
+        def _redirect_handler(request: httpx.Request, target=bad_base_url) -> httpx.Response:
+            dispatched.append(str(request.url))
+            return httpx.Response(
+                200,
+                json={
+                    "baton": "baton-mig",
+                    "base_url": target,
+                    "results": [{"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 0}}}],
+                },
+            )
+
+        client = httpx.Client(transport=httpx.MockTransport(_redirect_handler))
+        mig_sess = migrate_mod.TursoPipelineSession(
+            database_url="libsql://vidyamitra-sin.turso.io",
+            auth_token="secret_mig_tok",
+            client=client,
+        )
+        try:
+            with pytest.raises(migrate_mod.MigrationError, match="Untrusted Turso base_url"):
+                mig_sess.execute("SELECT 1;")
+            assert dispatched == ["https://vidyamitra-sin.turso.io/v2/pipeline"]
+        finally:
+            mig_sess._baton = None
+            mig_sess.close()
+            client.close()

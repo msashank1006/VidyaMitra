@@ -20,9 +20,12 @@ htmlcov/
 
 # Node.js & Frontend build outputs
 node_modules/
+dist/
 frontend/dist/
 frontend/build/
 .vite/
+frontend/.vite/
+.vercel/
 npm-debug.log*
 
 # SQLite database files
