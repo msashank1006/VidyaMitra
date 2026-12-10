@@ -21,12 +21,18 @@ services:
         value: /tmp/vidyamitra/uploads/avatars
       - key: CHROMA_PERSIST_DIRECTORY
         value: /tmp/vidyamitra/chroma_db
+      - key: ONNX_CACHE_DIR
+        value: /tmp/vidyamitra/onnx_minilm
       - key: AUTO_INDEX_KNOWLEDGE_ON_STARTUP
         value: "False"
       - key: EMBEDDING_PROVIDER
-        value: auto
+        value: onnx
       - key: RAG_BACKEND
-        value: auto
+        value: lightweight
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
       - key: TRUST_PROXY_HEADERS
         value: "True"
       - key: COOKIE_SECURE

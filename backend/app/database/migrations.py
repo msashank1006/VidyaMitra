@@ -325,6 +325,131 @@ def _migration_v8_hybrid_semantic_interviews(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_v9_private_document_rag(conn: sqlite3.Connection) -> None:
+    """Add private RAG document metadata, persisted chunks, and multi-conversation tracking."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS rag_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            source_type TEXT NOT NULL CHECK (source_type IN ('resume', 'document', 'job_description')),
+            resume_id INTEGER,
+            original_filename TEXT NOT NULL,
+            stored_filename TEXT NOT NULL DEFAULT '',
+            file_type TEXT NOT NULL CHECK (file_type IN ('pdf', 'docx', 'txt')),
+            file_size_bytes INTEGER NOT NULL DEFAULT 0 CHECK (file_size_bytes >= 0),
+            content_hash TEXT NOT NULL DEFAULT '',
+            doc_version INTEGER NOT NULL DEFAULT 1 CHECK (doc_version >= 1),
+            status TEXT NOT NULL DEFAULT 'uploading' CHECK (
+                status IN ('uploading', 'extracting', 'chunking', 'embedding', 'indexing', 'ready', 'failed')
+            ),
+            error_message TEXT NOT NULL DEFAULT '',
+            extracted_text TEXT NOT NULL DEFAULT '',
+            chunk_count INTEGER NOT NULL DEFAULT 0 CHECK (chunk_count >= 0),
+            embedding_model TEXT NOT NULL DEFAULT '',
+            chunk_size_chars INTEGER NOT NULL DEFAULT 0,
+            chunk_overlap_chars INTEGER NOT NULL DEFAULT 0,
+            chroma_collection TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            indexed_at TEXT,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+            FOREIGN KEY (resume_id) REFERENCES resumes (id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_docs_user_id ON rag_documents (user_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_docs_user_resume ON rag_documents (user_id, resume_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_docs_user_hash ON rag_documents (user_id, content_hash);")
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_rag_docs_resume_owner_insert
+        BEFORE INSERT ON rag_documents
+        FOR EACH ROW
+        WHEN NEW.resume_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM resumes WHERE id = NEW.resume_id AND user_id = NEW.user_id
+            )
+        BEGIN
+            SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed: rag_documents.resume_id ownership mismatch');
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_rag_docs_resume_owner_update
+        BEFORE UPDATE OF resume_id, user_id ON rag_documents
+        FOR EACH ROW
+        WHEN NEW.resume_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM resumes WHERE id = NEW.resume_id AND user_id = NEW.user_id
+            )
+        BEGIN
+            SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed: rag_documents.resume_id ownership mismatch');
+        END;
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS rag_document_chunks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            document_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            chunk_uid TEXT NOT NULL UNIQUE,
+            chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
+            section_name TEXT NOT NULL DEFAULT '',
+            page_number INTEGER,
+            content TEXT NOT NULL,
+            embedding_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(embedding_json)),
+            embedding_dim INTEGER NOT NULL DEFAULT 0,
+            doc_version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (document_id) REFERENCES rag_documents (id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc_id ON rag_document_chunks (document_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_chunks_user_id ON rag_document_chunks (user_id);")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS assistant_conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT 'New Career Chat',
+            mode TEXT NOT NULL DEFAULT 'general' CHECK (mode IN ('general', 'resume', 'documents', 'mentor')),
+            selected_resume_id INTEGER,
+            selected_document_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(selected_document_ids_json)),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+            FOREIGN KEY (selected_resume_id) REFERENCES resumes (id) ON DELETE SET NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_assistant_conv_user ON assistant_conversations (user_id, updated_at);"
+    )
+
+    chat_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(chat_history);").fetchall()
+    }
+    if "conversation_id" not in chat_cols:
+        conn.execute("ALTER TABLE chat_history ADD COLUMN conversation_id INTEGER;")
+    if "mode" not in chat_cols:
+        conn.execute("ALTER TABLE chat_history ADD COLUMN mode TEXT NOT NULL DEFAULT 'general';")
+    if "retrieval_meta_json" not in chat_cols:
+        conn.execute(
+            "ALTER TABLE chat_history ADD COLUMN retrieval_meta_json TEXT NOT NULL DEFAULT '{}';"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_chat_history_conv_id ON chat_history (conversation_id, user_id);"
+    )
+
+
 MIGRATIONS: Tuple[Tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "initial_vidyamitra_schema", _migration_v1_initial_schema),
     (2, "enforce_ownership_and_json_constraints", _migration_v2_ownership_and_json_constraints),
@@ -334,6 +459,7 @@ MIGRATIONS: Tuple[Tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (6, "video_voice_interview_system", _migration_v6_video_voice_interviews),
     (7, "student_avatar_metadata", _migration_v7_student_avatar),
     (8, "hybrid_semantic_interviews", _migration_v8_hybrid_semantic_interviews),
+    (9, "private_document_rag_and_conversations", _migration_v9_private_document_rag),
 )
 
 

@@ -36,8 +36,9 @@ class Settings(BaseSettings):
     TURSO_DATABASE_URL: str = ""
     TURSO_AUTH_TOKEN: str = ""
 
-    # Resume & Avatar Upload Configuration
+    # Resume, Document & Avatar Upload Configuration
     UPLOAD_DIR: str = "uploads"
+    ASSISTANT_UPLOAD_DIR: str = "uploads/documents"
     MAX_UPLOAD_SIZE_MB: int = 5
     AVATAR_UPLOAD_DIR: str = "uploads/avatars"
     MAX_AVATAR_UPLOAD_SIZE_MB: int = 5
@@ -56,14 +57,24 @@ class Settings(BaseSettings):
     INTERVIEW_RUBRIC_VERSION: str = "v3-semantic-hybrid"
     INTERVIEW_TEMP_AUDIO_DIR: str = "temp_audio"
 
-    # Embeddings & RAG Configuration (supports local, huggingface_api, lightweight for 512MB RAM)
+    # Embeddings & RAG Configuration (supports auto, onnx, local, huggingface_api, lightweight)
     EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
     EMBEDDING_PROVIDER: str = "auto"
     HUGGINGFACE_API_TOKEN: str = ""
+    ONNX_MODEL_REPO: str = "sentence-transformers/all-MiniLM-L6-v2"
+    ONNX_MODEL_FILENAME: str = "onnx/model_quint8_avx2.onnx"
+    ONNX_CACHE_DIR: str = "../vector_storage/onnx_minilm"
+    ONNX_MAX_SEQ_LENGTH: int = 256
+    ONNX_BATCH_SIZE: int = 8
+    ONNX_INTRA_THREADS: int = 1
+    ONNX_INTER_THREADS: int = 1
     RAG_BACKEND: str = "auto"
     CHROMA_PERSIST_DIRECTORY: str = "../vector_storage/chroma_db"
     KNOWLEDGE_BASE_DIR: str = "../knowledge_base"
     RAG_TOP_K: int = 4
+    RAG_CHUNK_SIZE_CHARS: int = 650
+    RAG_CHUNK_OVERLAP_CHARS: int = 100
+    RAG_MIN_SIMILARITY: float = 0.12
     KNOWLEDGE_ADMIN_TOKEN: str = ""
     KNOWLEDGE_INDEX_LOCAL_ONLY: bool = True
     AUTO_INDEX_KNOWLEDGE_ON_STARTUP: bool = False
@@ -212,6 +223,14 @@ class Settings(BaseSettings):
         return path.resolve()
 
     @property
+    def resolved_assistant_upload_dir(self) -> Path:
+        path = Path(self.ASSISTANT_UPLOAD_DIR.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    @property
     def resolved_avatar_dir(self) -> Path:
         path = Path(self.AVATAR_UPLOAD_DIR.strip())
         if not path.is_absolute():
@@ -240,6 +259,14 @@ class Settings(BaseSettings):
         path = Path(self.KNOWLEDGE_BASE_DIR.strip())
         if not path.is_absolute():
             path = BACKEND_ROOT / path
+        return path.resolve()
+
+    @property
+    def resolved_onnx_cache_dir(self) -> Path:
+        path = Path(self.ONNX_CACHE_DIR.strip())
+        if not path.is_absolute():
+            path = BACKEND_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
         return path.resolve()
 
     def validate_security_config(self) -> None:

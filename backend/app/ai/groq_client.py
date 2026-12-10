@@ -32,6 +32,15 @@ class GroqAIClient(BaseAIClient):
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.last_usage: Dict[str, int] = {}
+        self.stats: Dict[str, int] = {
+            "attempted": 0,
+            "succeeded": 0,
+            "failed": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
 
     async def _post_completion(self, payload: Dict[str, Any]) -> str:
         api_key = self.settings.GROQ_API_KEY.strip()
@@ -49,14 +58,34 @@ class GroqAIClient(BaseAIClient):
 
         async with httpx.AsyncClient(timeout=self.settings.GROQ_TIMEOUT_SECONDS) as client:
             for attempt in range(max_attempts):
+                self.stats["attempted"] += 1
                 try:
                     resp = await client.post(GROQ_CHAT_URL, headers=headers, json=payload)
                     if resp.status_code == 200:
                         data = resp.json()
+                        usage = data.get("usage") or {}
+                        p_tok = int(usage.get("prompt_tokens") or 0)
+                        c_tok = int(usage.get("completion_tokens") or 0)
+                        t_tok = int(usage.get("total_tokens") or (p_tok + c_tok))
+                        self.last_usage = {"prompt_tokens": p_tok, "completion_tokens": c_tok, "total_tokens": t_tok}
+                        self.stats["succeeded"] += 1
+                        self.stats["prompt_tokens"] += p_tok
+                        self.stats["completion_tokens"] += c_tok
+                        self.stats["total_tokens"] += t_tok
                         return str(data["choices"][0]["message"]["content"])
                     if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_attempts - 1:
-                        await asyncio.sleep(0.5 * (2**attempt))
+                        retry_hdr = resp.headers.get("Retry-After")
+                        wait_s = 0.5 * (2**attempt)
+                        if retry_hdr:
+                            try:
+                                wait_s = max(wait_s, min(float(retry_hdr), 20.0))
+                            except ValueError:
+                                pass
+                        elif resp.status_code == 429:
+                            wait_s = max(wait_s, 2.0 * (2**attempt))
+                        await asyncio.sleep(wait_s)
                         continue
+                    self.stats["failed"] += 1
                     if resp.status_code == 401:
                         raise AIProviderError("GroqCloud authentication failed.")
                     if resp.status_code == 429:
@@ -67,10 +96,13 @@ class GroqAIClient(BaseAIClient):
                     if attempt < max_attempts - 1:
                         await asyncio.sleep(0.5 * (2**attempt))
                         continue
+                    self.stats["failed"] += 1
                     raise AIProviderError(last_error) from exc
                 except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+                    self.stats["failed"] += 1
                     raise AIProviderError("Unexpected response structure from GroqCloud.") from exc
 
+        self.stats["failed"] += 1
         raise AIProviderError(last_error)
 
     async def generate_json(

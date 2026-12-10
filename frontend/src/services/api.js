@@ -699,10 +699,11 @@ export async function getDashboard() {
   return apiRequest('/dashboard', { method: 'GET' });
 }
 
-export async function uploadResume(file) {
+export async function uploadResume(file, { indexForAssistant = false } = {}) {
   const formData = new FormData();
   formData.append('file', file);
-  return apiRequest('/resumes/upload', {
+  const query = indexForAssistant ? '?index_for_assistant=true' : '';
+  return apiRequest(`/resumes/upload${query}`, {
     method: 'POST',
     body: formData,
     timeoutMs: 55000,
@@ -749,20 +750,135 @@ export async function listSkillGaps() {
   return apiRequest('/skills/gaps', { method: 'GET' });
 }
 
-export async function chatWithAssistant(message) {
+export async function chatWithAssistant(payloadOrMessage, signal = undefined) {
+  const bodyPayload =
+    typeof payloadOrMessage === 'string'
+      ? { message: payloadOrMessage }
+      : {
+          message: payloadOrMessage.message,
+          mode: payloadOrMessage.mode || 'general',
+          conversation_id: payloadOrMessage.conversationId ?? payloadOrMessage.conversation_id ?? null,
+          resume_id: payloadOrMessage.resumeId ?? payloadOrMessage.resume_id ?? null,
+          document_ids: payloadOrMessage.documentIds ?? payloadOrMessage.document_ids ?? [],
+          job_description: payloadOrMessage.jobDescription ?? payloadOrMessage.job_description ?? '',
+          top_k: payloadOrMessage.topK ?? payloadOrMessage.top_k ?? null,
+        };
   return apiRequest('/assistant/chat', {
     method: 'POST',
-    timeoutMs: 60000,
-    body: JSON.stringify({ message }),
+    timeoutMs: 65000,
+    signal,
+    body: JSON.stringify(bodyPayload),
   });
 }
 
-export async function getChatHistory() {
-  return apiRequest('/assistant/history', { method: 'GET' });
+export async function getChatHistory(conversationId = null) {
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+  return apiRequest(`/assistant/history${query}`, { method: 'GET' });
 }
 
-export async function clearChatHistory() {
-  return apiRequest('/assistant/history', { method: 'DELETE' });
+export async function clearChatHistory(conversationId = null) {
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+  return apiRequest(`/assistant/history${query}`, { method: 'DELETE' });
+}
+
+export async function uploadAssistantDocument({ file, sourceType = 'document' }) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('source_type', sourceType);
+  return apiRequest('/assistant/documents/upload', {
+    method: 'POST',
+    body: formData,
+    timeoutMs: 65000,
+  });
+}
+
+export async function listAssistantDocuments() {
+  return apiRequest('/assistant/documents', { method: 'GET' });
+}
+
+export async function getAssistantDocumentStatus(docId) {
+  return apiRequest(`/assistant/documents/${docId}/status`, { method: 'GET', bypassCache: true });
+}
+
+export async function retryAssistantDocument(docId) {
+  return apiRequest(`/assistant/documents/${docId}/retry`, { method: 'POST', timeoutMs: 65000 });
+}
+
+export async function deleteAssistantDocument(docId) {
+  return apiRequest(`/assistant/documents/${docId}`, { method: 'DELETE' });
+}
+
+export async function getAuthorizedSourceChunk(docId, chunkUid) {
+  return apiRequest(`/assistant/documents/${docId}/chunks/${encodeURIComponent(chunkUid)}`, { method: 'GET' });
+}
+
+export async function indexResumeForAssistant(resumeId, force = false) {
+  const query = force ? '?force=true' : '';
+  return apiRequest(`/assistant/resumes/${resumeId}/index${query}`, { method: 'POST', timeoutMs: 65000 });
+}
+
+export async function listAssistantConversations() {
+  return apiRequest('/assistant/conversations', { method: 'GET' });
+}
+
+export async function createAssistantConversation(payload = {}) {
+  return apiRequest('/assistant/conversations', {
+    method: 'POST',
+    body: JSON.stringify({
+      title: payload.title || 'New Career Chat',
+      mode: payload.mode || 'general',
+      selected_resume_id: payload.selectedResumeId ?? null,
+      selected_document_ids: payload.selectedDocumentIds ?? [],
+    }),
+  });
+}
+
+export async function updateAssistantConversation(convId, payload = {}) {
+  return apiRequest(`/assistant/conversations/${convId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAssistantConversation(convId) {
+  return apiRequest(`/assistant/conversations/${convId}`, { method: 'DELETE' });
+}
+
+export async function getConversationMessages(convId) {
+  return apiRequest(`/assistant/conversations/${convId}/messages`, { method: 'GET' });
+}
+
+export async function compareResumeWithJd({ resumeId, jobDescription = '', jdDocumentId = null }) {
+  return apiRequest('/assistant/compare-jd', {
+    method: 'POST',
+    timeoutMs: 65000,
+    body: JSON.stringify({
+      resume_id: resumeId,
+      job_description: jobDescription,
+      jd_document_id: jdDocumentId,
+    }),
+  });
+}
+
+export async function getLatestRagEvaluation() {
+  return apiRequest('/assistant/evaluation/latest', { method: 'GET', disableCache: true });
+}
+
+export async function runRagEvaluation({ runLiveLlm = false, topK = 6, chunkSize = 650, chunkOverlap = 100 } = {}) {
+  return apiRequest('/assistant/evaluation/run', {
+    method: 'POST',
+    timeoutMs: 90000,
+    body: JSON.stringify({
+      run_live_llm: runLiveLlm,
+      top_k: topK,
+      chunk_size: chunkSize,
+      chunk_overlap: chunkOverlap,
+    }),
+  });
+}
+
+export function getRagEvaluationExportUrl(format = 'json') {
+  return `${API_BASE_URL}/assistant/evaluation/export?format=${encodeURIComponent(format)}`;
 }
 
 export async function getInterviewCapabilities() {

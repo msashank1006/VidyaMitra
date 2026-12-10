@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UploadCloud, FileText, Trash2, Eye, Sparkles } from 'lucide-react';
+import { UploadCloud, FileText, Trash2, Eye, Sparkles, Bot } from 'lucide-react';
 import AuroraPageHeader from '../components/AuroraPageHeader';
 import { TrendLineChart } from '../components/charts/AnalyticsCharts';
 import { SkeletonBlock } from '../components/LoadingSkeleton';
@@ -8,6 +8,7 @@ import {
   analyzeResume,
   deleteResume,
   getResumeDetail,
+  indexResumeForAssistant,
   listResumeReports,
   listResumes,
   uploadResume,
@@ -26,6 +27,8 @@ export default function ResumeEvaluatorPage() {
   const [activePreview, setActivePreview] = useState(null);
   const [loadingList, setLoadingList] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [indexForAssistant, setIndexForAssistant] = useState(true);
+  const [indexingId, setIndexingId] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -78,10 +81,14 @@ export default function ResumeEvaluatorPage() {
     setSuccess('');
     setUploading(true);
     try {
-      const uploaded = await uploadResume(selectedFile);
+      const uploaded = await uploadResume(selectedFile, { indexForAssistant });
       setActivePreview(uploaded);
       setSelectedFile(null);
-      setSuccess(`Extracted text from "${uploaded.original_filename}" successfully.`);
+      setSuccess(
+        indexForAssistant
+          ? `Extracted and indexed "${uploaded.original_filename}" for AI Career Assistant.`
+          : `Extracted text from "${uploaded.original_filename}" successfully.`
+      );
       await loadResumes();
     } catch (err) {
       setError(err.message || 'Resume upload failed.');
@@ -112,6 +119,20 @@ export default function ResumeEvaluatorPage() {
       await loadResumes();
     } catch (err) {
       setError(err.message || 'Unable to delete resume.');
+    }
+  };
+
+  const handleChatWithResume = async (resumeId) => {
+    if (indexingId) return;
+    setError('');
+    setIndexingId(resumeId);
+    try {
+      await indexResumeForAssistant(resumeId);
+      navigate('/assistant', { state: { mode: 'resume', resumeId } });
+    } catch (err) {
+      setError(err.message || 'Unable to prepare resume for AI Assistant.');
+    } finally {
+      setIndexingId(null);
     }
   };
 
@@ -197,6 +218,25 @@ export default function ResumeEvaluatorPage() {
             )}
           </div>
 
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              fontSize: '0.86rem',
+              color: 'var(--text-secondary)',
+              marginBottom: '0.85rem',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={indexForAssistant}
+              onChange={(e) => setIndexForAssistant(e.target.checked)}
+            />
+            <span>Index in AI Career Assistant for document Q&amp;A</span>
+          </label>
+
           <button
             type="button"
             className="btn btn-primary"
@@ -253,7 +293,7 @@ export default function ResumeEvaluatorPage() {
                       {r.file_type.toUpperCase()} • {Math.ceil(r.file_size_bytes / 1024)} KB • {r.text_length} chars
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-primary"
@@ -263,6 +303,17 @@ export default function ResumeEvaluatorPage() {
                     >
                       <Sparkles size={14} />
                       <span>{analyzingId === r.id ? 'Evaluating...' : 'Evaluate'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-aurora-outline"
+                      style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}
+                      disabled={indexingId !== null}
+                      onClick={() => handleChatWithResume(r.id)}
+                      title="Use this resume in AI Career Assistant"
+                    >
+                      <Bot size={14} />
+                      <span>{indexingId === r.id ? 'Syncing...' : 'Ask AI'}</span>
                     </button>
                     <button
                       type="button"

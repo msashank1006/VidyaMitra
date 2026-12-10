@@ -1,6 +1,6 @@
 # Lean production dependencies for Render Free (512 MB RAM, ephemeral FS).
-# Keeps full AI features (Groq LLM/Whisper, Turso HTTP SQLite, PDF/DOCX resumes,
-# avatar processing, Argon2id/JWT/CSRF auth) without PyTorch/ChromaDB startup bloat.
+# Keeps full AI features (Groq LLM/Whisper, Turso HTTP SQLite, Quantized ONNX INT8 MiniLM
+# embeddings, PDF/DOCX resumes, avatar processing, Argon2id/JWT/CSRF) without PyTorch or ChromaDB bloat.
 fastapi==0.165.1
 starlette==1.10.0
 uvicorn==0.55.0
@@ -26,3 +26,6 @@ python-docx==1.2.0
 lxml==6.2.1
 pillow==13.0.0
 langchain-text-splitters==1.2.0
+onnxruntime==1.32.0
+tokenizers==0.23.3
+numpy>=2.2.0,<3.0.0

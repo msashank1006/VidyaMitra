@@ -1,0 +1,4 @@
+# Development-only evaluation dependencies (excluded from backend/requirements-render.txt).
+# Keeps production Render Free deployments within the 512 MB RAM ceiling.
+ragas==0.4.4
+matplotlib==3.11.2

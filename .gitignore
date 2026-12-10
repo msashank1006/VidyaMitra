@@ -42,10 +42,12 @@ uploads/
 backend/temp_audio/
 temp_audio/
 
-# Vector database storage
+# Vector database storage & cached local ONNX model weights
 vector_storage/
 vector_storage/chroma_db/
 chroma_db/
+.model_cache/
+*.onnx
 
 # Temporary, log, and OS files
 *.log

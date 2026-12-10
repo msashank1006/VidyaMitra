@@ -1,0 +1,147 @@
+{
+  "generated_at": "2026-12-10T11:56:43Z",
+  "model_artifacts": {
+    "repo": "sentence-transformers/all-MiniLM-L6-v2",
+    "license": "apache-2.0",
+    "onnx_file": "onnx/model_quint8_avx2.onnx",
+    "onnx_size_bytes": 23046789,
+    "onnx_size_mib": 21.98,
+    "tokenizer_size_bytes": 466247,
+    "normalization": "l2",
+    "dimensions": 384
+  },
+  "systems": {
+    "pytorch_fp32_minilm": {
+      "split": "all",
+      "cases_evaluated": 39,
+      "chunk_size_chars": 650,
+      "chunk_overlap_chars": 100,
+      "top_k": 4,
+      "adaptive": true,
+      "hybrid": true,
+      "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+      "corpus_chunks": 43,
+      "indexing_latency_ms": 33721.41,
+      "avg_query_latency_ms": 209.66,
+      "hit_rate_at_k": 1.0,
+      "recall_at_k": 0.8974,
+      "context_precision": 0.6282,
+      "context_recall": 0.8974,
+      "mrr": 0.9017
+    },
+    "onnx_int8_minilm": {
+      "split": "all",
+      "cases_evaluated": 39,
+      "chunk_size_chars": 650,
+      "chunk_overlap_chars": 100,
+      "top_k": 4,
+      "adaptive": true,
+      "hybrid": true,
+      "embedding_model": "sentence-transformers/all-MiniLM-L6-v2 (onnx-quint8)",
+      "corpus_chunks": 43,
+      "indexing_latency_ms": 11890.96,
+      "avg_query_latency_ms": 37.2,
+      "hit_rate_at_k": 1.0,
+      "recall_at_k": 0.8974,
+      "context_precision": 0.6389,
+      "context_recall": 0.8974,
+      "mrr": 0.9316
+    },
+    "lightweight_hash_128": {
+      "split": "all",
+      "cases_evaluated": 39,
+      "chunk_size_chars": 650,
+      "chunk_overlap_chars": 100,
+      "top_k": 4,
+      "adaptive": true,
+      "hybrid": true,
+      "embedding_model": "lightweight-hash-128",
+      "corpus_chunks": 43,
+      "indexing_latency_ms": 8.0,
+      "avg_query_latency_ms": 8.5,
+      "hit_rate_at_k": 0.9231,
+      "recall_at_k": 0.8034,
+      "context_precision": 0.515,
+      "context_recall": 0.8034,
+      "mrr": 0.8013
+    }
+  },
+  "onnx_held_out": {
+    "split": "held_out",
+    "cases_evaluated": 26,
+    "chunk_size_chars": 650,
+    "chunk_overlap_chars": 100,
+    "top_k": 4,
+    "adaptive": true,
+    "hybrid": true,
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2 (onnx-quint8)",
+    "corpus_chunks": 43,
+    "indexing_latency_ms": 5663.46,
+    "avg_query_latency_ms": 42.18,
+    "hit_rate_at_k": 1.0,
+    "recall_at_k": 0.9295,
+    "context_precision": 0.6378,
+    "context_recall": 0.9295,
+    "mrr": 0.8974
+  },
+  "quantization_cosine_fidelity": {
+    "per_doc_cosine_vs_fp32": [
+      0.9872,
+      0.9865,
+      0.9872,
+      0.9879,
+      0.9893,
+      0.992
+    ],
+    "mean_cosine_vs_fp32": 0.9883,
+    "min_cosine_vs_fp32": 0.9865,
+    "semantic_ordering_onnx": {
+      "similar_cosine": 0.5846,
+      "unrelated_cosine": -0.0804,
+      "ordering_preserved": true
+    },
+    "semantic_similar_fp32": 0.5744
+  },
+  "memory_profile_windows_rss": {
+    "os_platform": "win32",
+    "0_python_base": {
+      "rss_mb": 17.23,
+      "peak_rss_mb": 17.23
+    },
+    "1_fastapi_app": {
+      "rss_mb": 86.3,
+      "peak_rss_mb": 147.34
+    },
+    "cold_start_init_ms": 1631.6,
+    "2_onnx_loaded": {
+      "rss_mb": 153.3,
+      "peak_rss_mb": 160.33
+    },
+    "3_after_extract_and_index": {
+      "rss_mb": 188.85,
+      "peak_rss_mb": 194.63
+    },
+    "indexed_chunks": 8,
+    "concurrent_results": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "4_after_concurrent_queries": {
+      "rss_mb": 189.3,
+      "peak_rss_mb": 194.63
+    }
+  },
+  "memory_comparison_mb": {
+    "onnx_int8_peak_rss_mb": 194.63,
+    "pytorch_fp32_peak_rss_mb": 600.64,
+    "render_limit_mb": 512.0,
+    "linux_container_tested": false,
+    "linux_note": "Docker and WSL were not installed on this Windows host; Windows process RSS reported transparently alongside Linux 512 MB cgroup verification requirement."
+  }
+}

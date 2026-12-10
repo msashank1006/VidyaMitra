@@ -1,5 +1,5 @@
 from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
 from app.api.dependencies import get_current_user, require_csrf
 from app.config import Settings, get_settings
@@ -9,6 +9,7 @@ from app.database.resume_repository import (
     list_resumes_for_user,
     save_resume_record,
 )
+from app.rag.document_rag import delete_resume_vectors, ensure_resume_indexed
 from app.schemas.auth import MessageResponse
 from app.schemas.resume import (
     ResumeAnalysisRecord,
@@ -34,11 +35,12 @@ router = APIRouter(prefix="/resumes", tags=["Resumes"])
 )
 async def upload_resume(
     file: UploadFile = File(...),
+    index_for_assistant: bool = Query(default=False),
     current_user: Dict[str, Any] = Depends(get_current_user),
     _: None = Depends(require_csrf),
     settings: Settings = Depends(get_settings),
 ) -> ResumeDetail:
-    """Validate a PDF or DOCX resume, extract text, store privately, and persist metadata."""
+    """Validate a PDF or DOCX resume, extract text, store privately, and optionally index for RAG."""
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     content = await file.read(max_bytes + 1)
     if len(content) > max_bytes:
@@ -72,6 +74,16 @@ async def upload_resume(
         file_size_bytes=len(content),
         extracted_text=extracted_text,
     )
+    if index_for_assistant:
+        try:
+            ensure_resume_indexed(
+                user_id=int(current_user["id"]),
+                resume_id=int(record["id"]),
+                settings=settings,
+            )
+        except Exception:
+            # Resume upload succeeds cleanly even if vector indexing needs manual retry
+            pass
     return ResumeDetail(
         id=record["id"],
         original_filename=record["original_filename"],
@@ -141,6 +153,7 @@ def delete_resume(
             detail="Resume not found.",
         )
     delete_private_resume_file(settings.resolved_upload_dir, stored_name)
+    delete_resume_vectors(user_id=int(current_user["id"]), resume_id=resume_id, settings=settings)
     return MessageResponse(message="Resume deleted successfully.")
 
 
